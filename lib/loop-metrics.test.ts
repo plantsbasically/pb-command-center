@@ -8,9 +8,12 @@ import {
   normalizeDailyRow,
   normalizeCohortRow,
   normalizeLtvRow,
+  normalizeRebillCell,
+  normalizeRebillRetention,
   parseIngestPayload,
   verifyLoopIngestSecret,
 } from "./loop-metrics.ts"
+import { computeRebillRetentionCells } from "./rebill-retention.ts"
 import {
   normalizeSubscriptionMRR,
   subscriptionMRRContribution,
@@ -145,7 +148,88 @@ describe("loop ingest validation", () => {
 
   it("parseIngestPayload allows empty/missing arrays", () => {
     const parsed = parseIngestPayload({})
-    assert.deepEqual(parsed, { daily: [], cohorts: [], ltv: [] })
+    assert.deepEqual(parsed, {
+      daily: [],
+      cohorts: [],
+      ltv: [],
+      rebillRetention: null,
+    })
+  })
+
+  it("normalizes rebillRetention cells", () => {
+    const cell = normalizeRebillCell(
+      {
+        plan_key: "4_week",
+        cohort_key: "all",
+        order_number: 2,
+        eligible: 100,
+        reached: 78,
+      },
+      0
+    )
+    assert.equal(cell.planKey, "4_week")
+    assert.equal(cell.cohortKey, "all")
+    assert.equal(cell.orderNumber, 2)
+    assert.equal(cell.eligible, 100)
+    assert.equal(cell.reached, 78)
+  })
+
+  it("keeps subscriptions when cells omitted for upsert-time aggregation", () => {
+    const block = normalizeRebillRetention({
+      snapshotDate: "2026-11-28",
+      asOfDate: "2026-11-28",
+      graceDays: 14,
+      subscriptions: [
+        {
+          createdAt: "2025-05-15",
+          ordersCompleted: 4,
+          intervalCount: 4,
+          intervalUnit: "WEEK",
+        },
+        {
+          createdAt: "2025-05-15",
+          ordersCompleted: 10,
+          intervalCount: 4,
+          intervalUnit: "WEEK",
+          migrated: true,
+        },
+      ],
+    })
+    assert.ok(block)
+    assert.equal(block!.cells.length, 0)
+    assert.equal(block!.subscriptions.length, 2)
+    // Same aggregation upsert will call (tested in rebill-retention.test.ts)
+    const cells = computeRebillRetentionCells(
+      block!.subscriptions,
+      block!.asOfDate,
+      block!.graceDays
+    )
+    const o2 = cells.find(
+      (c) => c.planKey === "4_week" && c.cohortKey === "all" && c.orderNumber === 2
+    )
+    assert.ok(o2)
+    assert.equal(o2!.eligible, 1)
+    assert.equal(o2!.reached, 1)
+  })
+
+  it("parseIngestPayload accepts rebillRetention cells", () => {
+    const parsed = parseIngestPayload({
+      rebillRetention: {
+        snapshotDate: "2026-11-28",
+        asOfDate: "2026-11-28",
+        cells: [
+          {
+            planKey: "8_week",
+            cohortKey: "2026-01-01",
+            orderNumber: 2,
+            eligible: 640,
+            reached: 462,
+          },
+        ],
+      },
+    })
+    assert.equal(parsed.rebillRetention?.cells.length, 1)
+    assert.equal(parsed.rebillRetention?.cells[0].planKey, "8_week")
   })
 
   it("verifyLoopIngestSecret requires env + Bearer match", () => {

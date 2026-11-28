@@ -91,6 +91,7 @@ export async function GET(req: NextRequest) {
         ltvCac: rangeData.ltvCac,
         cohortProjection: extras.cohortProjection,
         secondOrder: extras.secondOrder,
+        rebillRetention: extras.rebillRetention,
       })
     } else {
       const { getMetricsFromDailyStore } = await import("@/lib/daily-metrics")
@@ -233,6 +234,7 @@ export async function GET(req: NextRequest) {
         ltvCac: store.ltvCac,
         cohortProjection: extras.cohortProjection,
         secondOrder: extras.secondOrder,
+        rebillRetention: extras.rebillRetention,
       })
     }
 
@@ -307,6 +309,7 @@ function assembleResponse(opts: {
   ltvCac?: any
   cohortProjection?: any
   secondOrder?: any
+  rebillRetention?: any
 }) {
   const {
     dateStart,
@@ -320,6 +323,7 @@ function assembleResponse(opts: {
     ltvCac,
     cohortProjection,
     secondOrder,
+    rebillRetention,
   } = opts
 
   // Hero must use the selected range totals (summed daily_metrics / live range).
@@ -352,6 +356,7 @@ function assembleResponse(opts: {
     ltvCac: ltvCac || range.ltvCac || null,
     cohortProjection: cohortProjection || null,
     secondOrder: secondOrder || null,
+    rebillRetention: rebillRetention || null,
     // Primary hero payload (range). Kept under dailyContribution for UI compat.
     dailyContribution: contributionMargin,
     contributionMargin,
@@ -363,15 +368,18 @@ function assembleResponse(opts: {
   }
 }
 
-/** Cohort projection (Loop SQL) + cached second-order — never live Shopify on page load. */
+/** Cohort projection + rebill retention + cached second-order — never live Shopify on page load. */
 async function loadRetentionExtras() {
-  const [{ getCohortProjectionForDashboard }, { getSecondOrderStats }] = await Promise.all([
-    import("@/lib/cohort-dashboard"),
-    import("@/lib/second-order"),
-  ])
-  const [cohortProjection, secondOrder] = await Promise.all([
+  const [{ getCohortProjectionForDashboard }, { getSecondOrderStats }, { getLatestRebillRetention }] =
+    await Promise.all([
+      import("@/lib/cohort-dashboard"),
+      import("@/lib/second-order"),
+      import("@/lib/loop-metrics"),
+    ])
+  const [cohortProjection, secondOrder, rebillRetention] = await Promise.all([
     getCohortProjectionForDashboard().catch(() => null),
     getSecondOrderStats().catch(() => null),
+    getLatestRebillRetention().catch(() => null),
   ])
-  return { cohortProjection, secondOrder }
+  return { cohortProjection, secondOrder, rebillRetention }
 }

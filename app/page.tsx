@@ -219,6 +219,36 @@ interface CohortProjectionData {
   forwardTotals: { metric: string; active: number; revenue: number }[]
 }
 
+type RebillPlanKey = "4_week" | "8_week" | "12_week" | "other"
+
+interface RebillRetentionCell {
+  planKey: RebillPlanKey
+  cohortKey: string
+  orderNumber: number
+  eligible: number
+  reached: number
+  valuePct: number
+}
+
+interface RebillRetentionData {
+  snapshotDate: string
+  asOfDate: string
+  graceDays: number
+  source: string | null
+  cells: RebillRetentionCell[]
+  planKeys: RebillPlanKey[]
+  methodSummary: string
+}
+
+const REBILL_PLAN_LABELS: Record<RebillPlanKey, string> = {
+  "4_week": "4-week",
+  "8_week": "8-week",
+  "12_week": "12-week",
+  other: "Other",
+}
+
+const REBILL_ORDER_COLS = [2, 3, 4, 5, 6] as const
+
 interface SecondOrderSegment {
   segment: string
   firstOrderCustomers: number
@@ -356,6 +386,11 @@ export default function Dashboard() {
   const [ltvCacTipOpen, setLtvCacTipOpen] = useState(false)
   const [cohortProjection, setCohortProjection] = useState<CohortProjectionData | null>(null)
   const [cohortTipOpen, setCohortTipOpen] = useState(false)
+  const [cohortViewTab, setCohortViewTab] = useState<"days" | "rebill">("days")
+  const [rebillRetention, setRebillRetention] = useState<RebillRetentionData | null>(null)
+  const [rebillPlan, setRebillPlan] = useState<RebillPlanKey>("4_week")
+  const [rebillByCohort, setRebillByCohort] = useState(false)
+  const [rebillTipOpen, setRebillTipOpen] = useState(false)
   const [secondOrder, setSecondOrder] = useState<SecondOrderData | null>(null)
   const [secondOrderSeg, setSecondOrderSeg] = useState<"all" | "subscriber" | "oneTime">("all")
   const [cogsOpen, setCogsOpen] = useState(false)
@@ -424,6 +459,11 @@ export default function Dashboard() {
       setGatewayFeesSource(json.gatewayFeesSource || "none")
       setLtvCac(json.ltvCac || null)
       setCohortProjection(json.cohortProjection || null)
+      const rebill = (json.rebillRetention || null) as RebillRetentionData | null
+      setRebillRetention(rebill)
+      if (rebill?.planKeys?.length) {
+        setRebillPlan((prev) => (rebill.planKeys.includes(prev) ? prev : rebill.planKeys[0]))
+      }
       setSecondOrder(json.secondOrder || null)
     } catch (err: any) {
       setError(err.message)
@@ -1400,111 +1440,370 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Cohort retention + projection (Loop) */}
+        {/* Cohort retention + projection / rebill by plan (Loop) */}
         <div className="card relative group">
-          <div className="flex items-start justify-between gap-3 mb-1">
-            <div>
-              <h2 className="font-semibold text-base flex items-center gap-1.5">
-                Cohort retention + projection
+          <div className="flex flex-col gap-3 mb-1">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-base flex items-center gap-1.5">
+                  Cohort retention
+                  <button
+                    type="button"
+                    className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
+                    aria-label="Method"
+                    title={
+                      cohortViewTab === "rebill"
+                        ? rebillRetention?.methodSummary || "Per-plan rebill retention"
+                        : cohortProjection?.decay.methodSummary || "Loop cohort projection"
+                    }
+                    onClick={() =>
+                      cohortViewTab === "rebill"
+                        ? setRebillTipOpen((o) => !o)
+                        : setCohortTipOpen((o) => !o)
+                    }
+                    onBlur={() => {
+                      setCohortTipOpen(false)
+                      setRebillTipOpen(false)
+                    }}
+                  >
+                    ?
+                  </button>
+                </h2>
+                <p className="text-xs text-zinc-400 mt-1 leading-snug">
+                  {cohortViewTab === "days"
+                    ? `Monthly Loop cohorts · snapshot ${cohortProjection?.snapshotDate || "—"} · solid = observed · dashed = projected${
+                        cohortProjection
+                          ? ` · ${cohortProjection.decay.matureCohortCount} mature for decay fit · $${cohortProjection.revenuePerCustomer.toFixed(0)}/retained (Loop LTV)`
+                          : ""
+                      }`
+                    : `Share reaching paid order #2…#6+ by delivery plan · as of ${
+                        rebillRetention?.asOfDate || "—"
+                      } · n = eligible denominator`}
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-1 flex-wrap">
+              {(
+                [
+                  ["days", "Day retention"],
+                  ["rebill", "Rebill by plan"],
+                ] as const
+              ).map(([key, label]) => (
                 <button
+                  key={key}
                   type="button"
-                  className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
-                  aria-label="Projection method"
-                  title={cohortProjection?.decay.methodSummary || "Loop cohort projection"}
-                  onClick={() => setCohortTipOpen((o) => !o)}
-                  onBlur={() => setCohortTipOpen(false)}
+                  onClick={() => setCohortViewTab(key)}
+                  className={`text-xs px-2.5 py-1 rounded-lg border ${
+                    cohortViewTab === key
+                      ? "bg-zinc-900 text-white border-zinc-900"
+                      : "bg-white text-zinc-600 border-zinc-300"
+                  }`}
                 >
-                  ?
+                  {label}
                 </button>
-              </h2>
-              <p className="text-xs text-zinc-400 mt-1 leading-snug">
-                Monthly Loop cohorts · snapshot{" "}
-                {cohortProjection?.snapshotDate || "—"} · solid = observed · dashed = projected
-                {cohortProjection
-                  ? ` · ${cohortProjection.decay.matureCohortCount} mature for decay fit · $${cohortProjection.revenuePerCustomer.toFixed(0)}/retained (Loop LTV)`
-                  : ""}
-              </p>
+              ))}
             </div>
           </div>
-          {(cohortTipOpen || false) && cohortProjection?.decay.methodSummary && (
-            <div
-              role="tooltip"
-              className="absolute z-20 left-4 right-4 top-14 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg"
-            >
-              {cohortProjection.decay.methodSummary}
-            </div>
-          )}
-          {!cohortProjection && (
-            <p className="text-sm text-zinc-500 mt-3">
-              No Loop cohort snapshot yet. Waiting on daily ingest into{" "}
-              <code className="text-[10px]">loop_cohort_retention</code>.
-            </p>
-          )}
-          {cohortProjection && cohortProjection.rows.length > 0 && (
-            <div className="overflow-x-auto mt-4">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-zinc-500 uppercase border-b border-zinc-200">
-                    <th className="text-left py-2 pr-2 font-medium sticky left-0 bg-white">Cohort</th>
-                    <th className="text-right py-2 px-1 font-medium">Size</th>
-                    {cohortProjection.dayColumns.map((col) => (
-                      <th key={col} className="text-center py-2 px-1 font-medium whitespace-nowrap">
-                        {col.replace("day_", "d")}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {cohortProjection.rows.slice(0, 18).map((row) => (
-                    <tr key={row.cohortStart} className="border-b border-zinc-100">
-                      <td className="py-1.5 pr-2 font-medium text-zinc-800 whitespace-nowrap sticky left-0 bg-white">
-                        {row.cohortStart.slice(0, 7)}
-                        <span className="ml-1 text-[10px] text-zinc-400 font-normal">
-                          {row.maturity === "mature" ? "" : row.maturity}
-                        </span>
-                      </td>
-                      <td className="text-right py-1.5 px-1 text-zinc-600 tabular-nums">
-                        {row.cohortSize.toLocaleString()}
-                      </td>
-                      {row.cells.map((cell) => (
-                        <td key={cell.metric} className="p-0.5">
-                          <div
-                            title={`${cell.metric}: ${cell.valuePct.toFixed(1)}% · ~${Math.round(cell.active).toLocaleString()} active · ~$${Math.round(cell.revenue).toLocaleString()}${cell.projected ? " (projected)" : ""}`}
-                            className={`text-center py-1.5 px-1 rounded tabular-nums ${
-                              cell.projected
-                                ? "border border-dashed border-emerald-300/80 text-zinc-500"
-                                : "border border-transparent text-zinc-800"
-                            }`}
-                            style={{
-                              background: `rgba(16, 185, 129, ${
-                                cell.projected
-                                  ? 0.12 + Math.min(1, cell.valuePct / 100) * 0.25
-                                  : 0.1 + Math.min(1, cell.valuePct / 100) * 0.65
-                              })`,
-                            }}
-                          >
-                            {cell.valuePct > 0 ? `${cell.valuePct.toFixed(0)}%` : "—"}
-                          </div>
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {cohortProjection.forwardTotals.length > 0 && (
-                <p className="text-[11px] text-zinc-500 mt-3 leading-snug">
-                  At {cohortProjection.forwardTotals[cohortProjection.forwardTotals.length - 1]?.metric}: ~
-                  {Math.round(
-                    cohortProjection.forwardTotals[cohortProjection.forwardTotals.length - 1]?.active || 0
-                  ).toLocaleString()}{" "}
-                  projected active across shown cohorts · ~
-                  {fmt(
-                    cohortProjection.forwardTotals[cohortProjection.forwardTotals.length - 1]?.revenue || 0
-                  )}{" "}
-                  projected revenue (illustrative).
+
+          {(cohortTipOpen || false) &&
+            cohortViewTab === "days" &&
+            cohortProjection?.decay.methodSummary && (
+              <div
+                role="tooltip"
+                className="absolute z-20 left-4 right-4 top-14 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg"
+              >
+                {cohortProjection.decay.methodSummary}
+              </div>
+            )}
+          {(rebillTipOpen || false) &&
+            cohortViewTab === "rebill" &&
+            rebillRetention?.methodSummary && (
+              <div
+                role="tooltip"
+                className="absolute z-20 left-4 right-4 top-14 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg"
+              >
+                {rebillRetention.methodSummary}
+              </div>
+            )}
+
+          {cohortViewTab === "days" && (
+            <>
+              {!cohortProjection && (
+                <p className="text-sm text-zinc-500 mt-3">
+                  No Loop cohort snapshot yet. Waiting on daily ingest into{" "}
+                  <code className="text-[10px]">loop_cohort_retention</code>.
                 </p>
               )}
-            </div>
+              {cohortProjection && cohortProjection.rows.length > 0 && (
+                <div className="overflow-x-auto mt-4">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-zinc-500 uppercase border-b border-zinc-200">
+                        <th className="text-left py-2 pr-2 font-medium sticky left-0 bg-white">
+                          Cohort
+                        </th>
+                        <th className="text-right py-2 px-1 font-medium">Size</th>
+                        {cohortProjection.dayColumns.map((col) => (
+                          <th
+                            key={col}
+                            className="text-center py-2 px-1 font-medium whitespace-nowrap"
+                          >
+                            {col.replace("day_", "d")}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cohortProjection.rows.slice(0, 18).map((row) => (
+                        <tr key={row.cohortStart} className="border-b border-zinc-100">
+                          <td className="py-1.5 pr-2 font-medium text-zinc-800 whitespace-nowrap sticky left-0 bg-white">
+                            {row.cohortStart.slice(0, 7)}
+                            <span className="ml-1 text-[10px] text-zinc-400 font-normal">
+                              {row.maturity === "mature" ? "" : row.maturity}
+                            </span>
+                          </td>
+                          <td className="text-right py-1.5 px-1 text-zinc-600 tabular-nums">
+                            {row.cohortSize.toLocaleString()}
+                          </td>
+                          {row.cells.map((cell) => (
+                            <td key={cell.metric} className="p-0.5">
+                              <div
+                                title={`${cell.metric}: ${cell.valuePct.toFixed(1)}% · ~${Math.round(cell.active).toLocaleString()} active · ~$${Math.round(cell.revenue).toLocaleString()}${cell.projected ? " (projected)" : ""}`}
+                                className={`text-center py-1.5 px-1 rounded tabular-nums ${
+                                  cell.projected
+                                    ? "border border-dashed border-emerald-300/80 text-zinc-500"
+                                    : "border border-transparent text-zinc-800"
+                                }`}
+                                style={{
+                                  background: `rgba(16, 185, 129, ${
+                                    cell.projected
+                                      ? 0.12 + Math.min(1, cell.valuePct / 100) * 0.25
+                                      : 0.1 + Math.min(1, cell.valuePct / 100) * 0.65
+                                  })`,
+                                }}
+                              >
+                                {cell.valuePct > 0 ? `${cell.valuePct.toFixed(0)}%` : "—"}
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {cohortProjection.forwardTotals.length > 0 && (
+                    <p className="text-[11px] text-zinc-500 mt-3 leading-snug">
+                      At{" "}
+                      {
+                        cohortProjection.forwardTotals[
+                          cohortProjection.forwardTotals.length - 1
+                        ]?.metric
+                      }
+                      : ~
+                      {Math.round(
+                        cohortProjection.forwardTotals[
+                          cohortProjection.forwardTotals.length - 1
+                        ]?.active || 0
+                      ).toLocaleString()}{" "}
+                      projected active across shown cohorts · ~
+                      {fmt(
+                        cohortProjection.forwardTotals[
+                          cohortProjection.forwardTotals.length - 1
+                        ]?.revenue || 0
+                      )}{" "}
+                      projected revenue (illustrative).
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {cohortViewTab === "rebill" && (
+            <>
+              {!rebillRetention && (
+                <p className="text-sm text-zinc-500 mt-3">
+                  No per-plan rebill snapshot yet. Waiting on daily ingest into{" "}
+                  <code className="text-[10px]">loop_rebill_retention</code> (see{" "}
+                  <code className="text-[10px]">rebillRetention</code> on{" "}
+                  <code className="text-[10px]">POST /api/loop-metrics/ingest</code>).
+                </p>
+              )}
+              {rebillRetention && (() => {
+                const planKeys = (
+                  rebillRetention.planKeys?.length
+                    ? rebillRetention.planKeys
+                    : (["4_week", "8_week", "12_week"] as RebillPlanKey[])
+                ).filter((k) => k !== "other" || rebillRetention.cells.some((c) => c.planKey === "other" && c.eligible > 0))
+                const activePlan = planKeys.includes(rebillPlan) ? rebillPlan : planKeys[0]
+                const planCells = rebillRetention.cells.filter((c) => c.planKey === activePlan)
+                const overall = REBILL_ORDER_COLS.map(
+                  (n) =>
+                    planCells.find((c) => c.cohortKey === "all" && c.orderNumber === n) || {
+                      planKey: activePlan,
+                      cohortKey: "all",
+                      orderNumber: n,
+                      eligible: 0,
+                      reached: 0,
+                      valuePct: 0,
+                    }
+                )
+                const cohortKeys = [
+                  ...new Set(
+                    planCells.filter((c) => c.cohortKey !== "all").map((c) => c.cohortKey)
+                  ),
+                ].sort((a, b) => (a < b ? 1 : -1))
+                const byCohort = cohortKeys.map((cohortKey) => ({
+                  cohortKey,
+                  cells: REBILL_ORDER_COLS.map(
+                    (n) =>
+                      planCells.find(
+                        (c) => c.cohortKey === cohortKey && c.orderNumber === n
+                      ) || {
+                        planKey: activePlan,
+                        cohortKey,
+                        orderNumber: n,
+                        eligible: 0,
+                        reached: 0,
+                        valuePct: 0,
+                      }
+                  ),
+                }))
+                const renderCell = (cell: RebillRetentionCell) => (
+                  <div
+                    title={
+                      cell.eligible > 0
+                        ? `Order #${cell.orderNumber === 6 ? "6+" : cell.orderNumber}: ${cell.valuePct.toFixed(1)}% · ${cell.reached.toLocaleString()}/${cell.eligible.toLocaleString()} eligible`
+                        : "Not yet eligible"
+                    }
+                    className="text-center py-1.5 px-1 rounded tabular-nums border border-transparent text-zinc-800"
+                    style={{
+                      background:
+                        cell.eligible > 0
+                          ? `rgba(16, 185, 129, ${0.1 + Math.min(1, cell.valuePct / 100) * 0.65})`
+                          : "transparent",
+                    }}
+                  >
+                    {cell.eligible > 0 ? (
+                      <>
+                        <div className="font-medium">{cell.valuePct.toFixed(0)}%</div>
+                        <div className="text-[10px] text-zinc-500 font-normal">
+                          n={cell.eligible.toLocaleString()}
+                        </div>
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </div>
+                )
+                return (
+                  <div className="mt-3 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div className="flex gap-1 flex-wrap">
+                        {planKeys.map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setRebillPlan(key)}
+                            className={`text-xs px-2.5 py-1 rounded-lg border ${
+                              activePlan === key
+                                ? "bg-zinc-900 text-white border-zinc-900"
+                                : "bg-white text-zinc-600 border-zinc-300"
+                            }`}
+                          >
+                            {REBILL_PLAN_LABELS[key]}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-1 flex-wrap">
+                        {(
+                          [
+                            [false, "Overall"],
+                            [true, "By start month"],
+                          ] as const
+                        ).map(([byMonth, label]) => (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => setRebillByCohort(byMonth)}
+                            className={`text-xs px-2.5 py-1 rounded-lg border ${
+                              rebillByCohort === byMonth
+                                ? "bg-zinc-900 text-white border-zinc-900"
+                                : "bg-white text-zinc-600 border-zinc-300"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="text-zinc-500 uppercase border-b border-zinc-200">
+                            <th className="text-left py-2 pr-2 font-medium sticky left-0 bg-white">
+                              {rebillByCohort ? "Start month" : "Plan"}
+                            </th>
+                            {REBILL_ORDER_COLS.map((n) => (
+                              <th
+                                key={n}
+                                className="text-center py-2 px-1 font-medium whitespace-nowrap"
+                              >
+                                Order {n === 6 ? "6+" : n}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {!rebillByCohort && (
+                            <tr className="border-b border-zinc-100">
+                              <td className="py-1.5 pr-2 font-medium text-zinc-800 whitespace-nowrap sticky left-0 bg-white">
+                                {REBILL_PLAN_LABELS[activePlan]}
+                              </td>
+                              {overall.map((cell) => (
+                                <td key={cell.orderNumber} className="p-0.5">
+                                  {renderCell(cell)}
+                                </td>
+                              ))}
+                            </tr>
+                          )}
+                          {rebillByCohort &&
+                            byCohort.slice(0, 24).map((row) => (
+                              <tr key={row.cohortKey} className="border-b border-zinc-100">
+                                <td className="py-1.5 pr-2 font-medium text-zinc-800 whitespace-nowrap sticky left-0 bg-white">
+                                  {row.cohortKey.slice(0, 7)}
+                                </td>
+                                {row.cells.map((cell) => (
+                                  <td key={cell.orderNumber} className="p-0.5">
+                                    {renderCell(cell)}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          {rebillByCohort && byCohort.length === 0 && (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="py-3 text-sm text-zinc-500 text-center"
+                              >
+                                No start-month cohorts in this snapshot.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 leading-snug">
+                      Snapshot {rebillRetention.snapshotDate}
+                      {rebillRetention.graceDays != null
+                        ? ` · ${rebillRetention.graceDays}d grace`
+                        : ""}
+                      {" · "}
+                      excludes Loop migration imports · order #1 = checkout
+                    </p>
+                  </div>
+                )
+              })()}
+            </>
           )}
         </div>
 
