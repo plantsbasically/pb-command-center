@@ -203,6 +203,24 @@ async function runSchemaMigration() {
         updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `
+    // Per-selling-plan rebill retention (order #2…#6+) — daily Loop ingest.
+    // cohort_key = 'all' for overall; 'YYYY-MM-01' for start-month cohorts.
+    await sql`
+      CREATE TABLE IF NOT EXISTS loop_rebill_retention (
+        snapshot_date   DATE NOT NULL,
+        as_of_date      DATE NOT NULL,
+        grace_days      INT NOT NULL DEFAULT 14,
+        plan_key        TEXT NOT NULL,
+        cohort_key      TEXT NOT NULL DEFAULT 'all',
+        order_number    INT NOT NULL CHECK (order_number BETWEEN 2 AND 6),
+        eligible        INT NOT NULL DEFAULT 0,
+        reached         INT NOT NULL DEFAULT 0,
+        source          TEXT,
+        raw             JSONB,
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (snapshot_date, plan_key, cohort_key, order_number)
+      )
+    `
     schemaReady = true
   } finally {
     await sql`SELECT pg_advisory_unlock(${SCHEMA_ADVISORY_LOCK})`

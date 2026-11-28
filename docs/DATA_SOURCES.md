@@ -119,6 +119,7 @@ Loop MCP analytics (new subscribers by day, cohort retention, LTV) are only reac
 | `loop_daily_metrics` | `date` | Daily new / reactivated / resumed (+ optional churned, active counts, MRR) |
 | `loop_cohort_retention` | `(cohort_start, cohort_granularity, metric, snapshot_date)` | Cohort retention % (+ optional LTV) per snapshot |
 | `loop_ltv_snapshot` | `(snapshot_date, segment)` | LTV table rows (customers, revenue/customer) |
+| `loop_rebill_retention` | `(snapshot_date, plan_key, cohort_key, order_number)` | Per-plan rebill rates for order #2…#6+ (eligible / reached) |
 
 Schema is created idempotently in `lib/db.ts` `ensureSchema` under a Postgres advisory lock (avoids concurrent `CREATE` races on cold start).
 
@@ -158,6 +159,16 @@ API response includes `ltvCac` (`explainTooltip`, `ltvHint`, `cacHint`, snapshot
 - Projected cells: `day_120`…`day_360` (and missing later days on young cohorts), styled dashed in the UI.
 - Decay: average `day60/day30` and `day90/day60` across mature cohorts; forward months multiply by that blended step. Active ≈ size × retention%; revenue ≈ active × Loop subscriber $/customer.
 - Does **not** change CM.
+
+### Per-plan rebill retention (dashboard)
+
+`GET /api` also returns `rebillRetention` from the latest `loop_rebill_retention` snapshot (`lib/rebill-retention.ts`):
+
+- Why: day-based cohorts hide 8-/12-week rebill behavior (no rebill by D30) as plan mix shifts.
+- UI: toggle **Rebill by plan** inside the Cohort retention card → plan pills (4-/8-/12-week) → Overall or By start month. Each cell shows % and `n=` eligible.
+- Eligibility for order #N: `start + (N−1)×interval_days + grace ≤ as_of` (default grace 14d). Intervals: 4-week=30d, 8-week=60d, 12-week=90d. Exclude Migration imports. Order #1 = checkout (not shown); order 6 = 6+.
+- Prefer posting **pre-aggregated `cells`** from the daily Loop MCP subscriptions export. Optionally post `subscriptions` and the app computes cells with the same math (unit-tested).
+- Empty state until ingest — never fabricate numbers. Does **not** change CM.
 
 ### Time to second order (dashboard)
 
@@ -214,11 +225,77 @@ Cached in `second_order_stats` (not computed on page load):
       "customers": 15000,
       "revenuePerCustomer": 210.4
     }
-  ]
+  ],
+  "rebillRetention": {
+    "snapshotDate": "2026-11-28",
+    "asOfDate": "2026-11-28",
+    "graceDays": 14,
+    "source": "loop-mcp-subscriptions-export",
+    "cells": [
+      {
+        "planKey": "4_week",
+        "cohortKey": "all",
+        "orderNumber": 2,
+        "eligible": 8647,
+        "reached": 6780
+      },
+      {
+        "planKey": "4_week",
+        "cohortKey": "2026-01-01",
+        "orderNumber": 2,
+        "eligible": 1651,
+        "reached": 1321
+      },
+      {
+        "planKey": "8_week",
+        "cohortKey": "all",
+        "orderNumber": 2,
+        "eligible": 5891,
+        "reached": 4159
+      },
+      {
+        "planKey": "12_week",
+        "cohortKey": "all",
+        "orderNumber": 2,
+        "eligible": 3338,
+        "reached": 2206
+      }
+    ]
+  }
 }
 ```
 
-Snake_case aliases (`new_subscribers`, `cohort_start`, …) are accepted. Upserts are idempotent on primary keys. Response: `{ "ok": true, "upserted": { "daily": N, "cohorts": N, "ltv": N } }`.
+#### `rebillRetention` shape (daily job)
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `snapshotDate` | yes | `YYYY-MM-DD` — ingest snapshot day |
+| `asOfDate` | yes | Eligibility cutoff (usually today / export day) |
+| `graceDays` | no | Default `14` |
+| `source` | no | e.g. `loop-mcp-subscriptions-export` |
+| `cells` | preferred | Pre-aggregated rates (see below) |
+| `subscriptions` | alt | Raw rows; app computes `cells` if `cells` omitted/empty |
+
+**`cells[]`** (one row per plan × cohort × order):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `planKey` | `4_week` \| `8_week` \| `12_week` \| `other` | Map Loop `4 WEEK` / `8 WEEK` / `12 WEEK`; other intervals optional |
+| `cohortKey` | `all` \| `YYYY-MM-01` | `all` = overall; month = start-month cohort |
+| `orderNumber` | `2`…`6` | `6` means orders completed ≥ 6 |
+| `eligible` | int ≥ 0 | Denominator after eligibility + non-migrated filter |
+| `reached` | int ≥ 0 | Count with `ordersCompleted ≥ orderNumber` (≤ eligible) |
+
+**How the daily job should build cells** (Loop MCP `subscriptions` report export):
+
+1. Exclude rows where `Created by` = `Migration`.
+2. Bucket `Delivery interval`: `4 WEEK`→`4_week` (30d), `8 WEEK`→`8_week` (60d), `12 WEEK`→`12_week` (90d).
+3. For each plan × (`all` + each start month) × order N∈{2,3,4,5,6}: count eligible if `Created at + (N-1)×interval_days + 14 ≤ asOfDate`; `reached` if `Orders completed to date ≥ N`.
+4. POST under `rebillRetention` with the existing Bearer `LOOP_INGEST_SECRET`. Posting a non-empty `cells` array **replaces** that `snapshotDate`'s rows.
+
+Optional raw alternative (`subscriptions[]`): `{ createdAt, ordersCompleted, intervalCount, intervalUnit }` or `{ createdAt, ordersCompleted, deliveryInterval }` plus optional `migrated` / `createdBy`.
+
+Snake_case aliases (`new_subscribers`, `cohort_start`, `plan_key`, …) are accepted. Upserts are idempotent on primary keys. Response: `{ "ok": true, "upserted": { "daily": N, "cohorts": N, "ltv": N, "rebillRetention": N } }`.
 
 ### Subscriber MRR (`lib/loop.ts`)
 
