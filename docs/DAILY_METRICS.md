@@ -21,7 +21,7 @@ Persisted P&L per **America/Los_Angeles** calendar day so date-range switching i
 | `status` | `in_progress` (today) \| `complete` |
 | `updated_at` | Last refresh |
 
-Schema is created in `lib/db.ts` `ensureSchema` under a **transaction-scoped** advisory lock (`pg_advisory_xact_lock` on a reserved connection) so lock/unlock cannot hit different pool backends.
+Schema is created in `lib/db.ts` `ensureSchema` under a **transaction-scoped** advisory lock (`pg_advisory_xact_lock` inside pool `sql.begin()`, which pins one backend) so the lock cannot span pool backends.
 
 Also: `loop_live_cache` (single row) holds active subscribers + MRR so page load never scans Loop Admin API.
 
