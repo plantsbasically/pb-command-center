@@ -1,5 +1,5 @@
 /**
- * Advisory-lock helper: reserved connection pairing + unlock in finally.
+ * Advisory-lock helper: reserved try-lock pairing + pool begin for xact locks.
  * Run via: npm test
  */
 import { describe, it } from "node:test"
@@ -11,56 +11,70 @@ import {
   type SqlWithReserve,
 } from "./advisory-lock.ts"
 
-type Call = { sql: string; values: unknown[] }
+type Call = { sql: string; values: unknown[]; via: "pool" | "reserved" | "tx" }
 
 function makeMockSql(opts?: {
   tryLockOk?: boolean
-  beginImpl?: (cb: (tx: SqlTag) => Promise<unknown>) => Promise<unknown>
+  /** If true, reserved.begin throws the real postgres.js error. */
+  reservedBeginThrows?: boolean
 }) {
   const calls: Call[] = []
   let released = false
-  let beginCalls = 0
+  let poolBeginCalls = 0
+  let reservedBeginCalls = 0
 
-  const runTag = async (strings: TemplateStringsArray, ...values: unknown[]) => {
-    const sql = strings.join("?")
-    calls.push({ sql, values })
-    if (sql.includes("pg_try_advisory_lock")) {
-      return [{ ok: opts?.tryLockOk !== false }]
+  const makeTag = (via: Call["via"]) => {
+    const runTag = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join("?")
+      calls.push({ sql, values, via })
+      if (sql.includes("pg_try_advisory_lock")) {
+        return [{ ok: opts?.tryLockOk !== false }]
+      }
+      if (sql.includes("pg_advisory_unlock")) {
+        return [{ pg_advisory_unlock: true }]
+      }
+      if (sql.includes("pg_advisory_xact_lock")) {
+        return [{ pg_advisory_xact_lock: "" }]
+      }
+      if (sql.includes("set_config")) {
+        return [{ set_config: values[0] ?? "" }]
+      }
+      return []
     }
-    if (sql.includes("pg_advisory_unlock")) {
-      return [{ pg_advisory_unlock: true }]
-    }
-    if (sql.includes("pg_advisory_xact_lock")) {
-      return [{ pg_advisory_xact_lock: "" }]
-    }
-    if (sql.includes("set_config")) {
-      return [{ set_config: values[0] ?? "" }]
-    }
-    return []
+    return runTag
   }
 
-  const reserved: SqlTag & { release(): void } = Object.assign(runTag, {
+  const poolTag = makeTag("pool")
+  const reservedTag = makeTag("reserved")
+  const txTag = makeTag("tx")
+
+  const reserved: SqlTag & { release(): void } = Object.assign(reservedTag, {
     release() {
       released = true
     },
-    begin: async <T>(cb: (sql: SqlTag) => T | Promise<T>): Promise<T> => {
-      beginCalls++
-      if (opts?.beginImpl) {
-        return opts.beginImpl(cb as (tx: SqlTag) => Promise<unknown>) as Promise<T>
+    begin: async <T>(_cb: (sql: SqlTag) => T | Promise<T>): Promise<T> => {
+      reservedBeginCalls++
+      if (opts?.reservedBeginThrows !== false) {
+        throw new Error("postgres client does not support begin() on reserved connections")
       }
-      return cb(runTag)
+      throw new Error("postgres client does not support begin() on reserved connections")
     },
   })
 
-  const sql: SqlWithReserve = Object.assign(runTag, {
+  const sql: SqlWithReserve = Object.assign(poolTag, {
     reserve: async () => reserved,
+    begin: async <T>(cb: (sql: SqlTag) => T | Promise<T>): Promise<T> => {
+      poolBeginCalls++
+      return cb(txTag)
+    },
   })
 
   return {
     sql,
     calls,
     wasReleased: () => released,
-    beginCount: () => beginCalls,
+    poolBeginCount: () => poolBeginCalls,
+    reservedBeginCount: () => reservedBeginCalls,
   }
 }
 
@@ -77,10 +91,13 @@ describe("withTryAdvisoryLock", () => {
     assert.equal(mock.wasReleased(), true)
     const unlock = mock.calls.filter((c) => c.sql.includes("pg_advisory_unlock"))
     assert.equal(unlock.length, 1)
+    assert.equal(unlock[0].via, "reserved")
     assert.equal(unlock[0].values[0], 872_014_002)
     const tryLock = mock.calls.filter((c) => c.sql.includes("pg_try_advisory_lock"))
     assert.equal(tryLock.length, 1)
+    assert.equal(tryLock[0].via, "reserved")
     assert.equal(tryLock[0].values[0], 872_014_002)
+    assert.equal(mock.reservedBeginCount(), 0)
   })
 
   it("skips fn and does not unlock when try_lock fails", async () => {
@@ -115,34 +132,48 @@ describe("withTryAdvisoryLock", () => {
     )
   })
 
-  it("sets statement_timeout before try_lock", async () => {
+  it("sets session statement_timeout (is_local=false) before try_lock", async () => {
     const mock = makeMockSql({ tryLockOk: true })
     await withTryAdvisoryLock(mock.sql, 1, async () => null, {
       statementTimeoutMs: 1234,
     })
     const timeouts = mock.calls.filter((c) => c.sql.includes("set_config"))
-    assert.ok(timeouts.some((c) => c.values.includes("1234")))
+    assert.ok(timeouts.some((c) => c.values[0] === "1234" && c.values[1] === false))
   })
 })
 
 describe("withXactAdvisoryLock", () => {
-  it("uses begin + pg_advisory_xact_lock and releases the reserved connection", async () => {
+  it("uses pool sql.begin + pg_advisory_xact_lock (never reserved.begin)", async () => {
     const mock = makeMockSql()
     const result = await withXactAdvisoryLock(mock.sql, 872_014_001, async (tx) => {
       await tx`CREATE TABLE IF NOT EXISTS noop ()`
       return 99
     })
     assert.equal(result, 99)
-    assert.equal(mock.beginCount(), 1)
-    assert.equal(mock.wasReleased(), true)
-    assert.ok(mock.calls.some((c) => c.sql.includes("pg_advisory_xact_lock")))
+    assert.equal(mock.poolBeginCount(), 1)
+    assert.equal(mock.reservedBeginCount(), 0)
+    assert.equal(mock.wasReleased(), false) // no reserve for xact path
+    assert.ok(
+      mock.calls.some((c) => c.sql.includes("pg_advisory_xact_lock") && c.via === "tx")
+    )
     assert.equal(
       mock.calls.filter((c) => c.sql.includes("pg_advisory_unlock")).length,
       0
     )
   })
 
-  it("releases reserved connection when the transaction body throws", async () => {
+  it("uses SET LOCAL (is_local=true) for lock_timeout inside the transaction", async () => {
+    const mock = makeMockSql()
+    await withXactAdvisoryLock(mock.sql, 1, async () => null, { lockTimeoutMs: 9000 })
+    const lockTimeouts = mock.calls.filter(
+      (c) => c.sql.includes("set_config") && c.values[0] === "9000"
+    )
+    assert.ok(lockTimeouts.length >= 1)
+    assert.equal(lockTimeouts[0].via, "tx")
+    assert.equal(lockTimeouts[0].values[1], true)
+  })
+
+  it("propagates errors from the transaction body", async () => {
     const mock = makeMockSql()
     await assert.rejects(
       () =>
@@ -151,6 +182,22 @@ describe("withXactAdvisoryLock", () => {
         }),
       /ddl failed/
     )
-    assert.equal(mock.wasReleased(), true)
+    assert.equal(mock.reservedBeginCount(), 0)
+  })
+
+  it("never calls begin() on a reserved connection (regression for PR #16)", async () => {
+    // Mimic postgres.js: reserved.begin throws this exact error.
+    const mock = makeMockSql({ reservedBeginThrows: true })
+    // Success path must not touch reserved at all.
+    await withXactAdvisoryLock(mock.sql, 872_014_001, async () => "ok")
+    assert.equal(mock.reservedBeginCount(), 0)
+    assert.equal(mock.poolBeginCount(), 1)
+
+    // If someone mistakenly called reserved.begin(), it would throw:
+    await assert.rejects(
+      () => mock.sql.reserve().then((r) => r.begin!(async () => null)),
+      /postgres client does not support begin\(\) on reserved connections/
+    )
+    assert.equal(mock.reservedBeginCount(), 1)
   })
 })
