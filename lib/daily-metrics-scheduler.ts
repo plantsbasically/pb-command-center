@@ -5,7 +5,8 @@
  * (see docs/DAILY_METRICS.md). When DAILY_METRICS_CRON_SECRET is set and
  * DAILY_METRICS_INPROCESS_SCHEDULER is not "0", this also ticks every 12 minutes.
  *
- * Safe under concurrency: runCronRefresh uses pg_try_advisory_lock.
+ * Safe under concurrency: runCronRefresh uses an in-process mutex plus a brief
+ * reserved-connection pg_try_advisory_lock claim (released before ShipFusion).
  */
 
 const INTERVAL_MS = 12 * 60 * 1000 // ~12 minutes

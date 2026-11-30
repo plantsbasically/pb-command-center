@@ -121,7 +121,7 @@ Loop MCP analytics (new subscribers by day, cohort retention, LTV) are only reac
 | `loop_ltv_snapshot` | `(snapshot_date, segment)` | LTV table rows (customers, revenue/customer) |
 | `loop_rebill_retention` | `(snapshot_date, plan_key, cohort_key, order_number)` | Per-plan rebill rates for order #2…#6+ (eligible / reached) |
 
-Schema is created idempotently in `lib/db.ts` `ensureSchema` under a Postgres advisory lock (avoids concurrent `CREATE` races on cold start).
+Schema is created idempotently in `lib/db.ts` `ensureSchema` under a transaction-scoped Postgres advisory lock on a reserved connection (avoids concurrent `CREATE` races on cold start; session lock/unlock cannot land on different pool backends).
 
 ### Env
 

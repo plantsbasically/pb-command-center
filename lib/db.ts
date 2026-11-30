@@ -1,4 +1,5 @@
 import postgres from "postgres"
+import { withXactAdvisoryLock, type SqlWithReserve } from "./advisory-lock"
 import { pgDateToISO } from "./dates"
 
 // Singleton connection — reused across requests on Railway's long-running server
@@ -23,18 +24,22 @@ const SCHEMA_ADVISORY_LOCK = 872_014_001
 async function ensureSchema() {
   if (schemaReady) return
   if (!schemaPromise) {
-    schemaPromise = runSchemaMigration()
+    schemaPromise = runSchemaMigration().catch((err) => {
+      // Allow a later request to retry after a failed migration attempt.
+      schemaPromise = null
+      throw err
+    })
   }
   await schemaPromise
 }
 
 async function runSchemaMigration() {
-  const sql = getSql()
-  // Serialize across processes/connections — avoids concurrent CREATE races on cold start.
-  await sql`SELECT pg_advisory_lock(${SCHEMA_ADVISORY_LOCK})`
-  try {
+  const sql = getSql() as unknown as SqlWithReserve
+  // Transaction-scoped lock on a reserved connection — auto-releases on
+  // commit/rollback (no session unlock pairing that can hit another pool backend).
+  await withXactAdvisoryLock(sql, SCHEMA_ADVISORY_LOCK, async (tx) => {
     if (schemaReady) return
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS cogs_variants (
         id                  SERIAL PRIMARY KEY,
         variant_key         TEXT UNIQUE NOT NULL,
@@ -46,11 +51,11 @@ async function runSchemaMigration() {
       )
     `
     // Idempotent migration: add shopify_product_id if the table was created before this column existed
-    await sql`
+    await tx`
       ALTER TABLE cogs_variants
       ADD COLUMN IF NOT EXISTS shopify_product_id TEXT NOT NULL DEFAULT ''
     `
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS fixed_costs (
         id           SERIAL PRIMARY KEY,
         name         TEXT UNIQUE NOT NULL,
@@ -58,7 +63,7 @@ async function runSchemaMigration() {
         updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS fulfillment_invoices (
         id           SERIAL PRIMARY KEY,
         label        TEXT NOT NULL DEFAULT '',
@@ -68,7 +73,7 @@ async function runSchemaMigration() {
         created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS amazon_fee_invoices (
         id           SERIAL PRIMARY KEY,
         label        TEXT NOT NULL DEFAULT '',
@@ -80,7 +85,7 @@ async function runSchemaMigration() {
     `
     // Single-row JSON document for subscription plan → free-gift mappings.
     // Editable later via admin API; seeded from data/gift-mappings.json.
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS subscription_gift_mappings (
         id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
         payload    JSONB NOT NULL DEFAULT '{}',
@@ -88,7 +93,7 @@ async function runSchemaMigration() {
       )
     `
     // Loop analytics ingest (external assistant POSTs daily MCP snapshots).
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS loop_daily_metrics (
         date                  DATE PRIMARY KEY,
         new_subscribers       INT NOT NULL DEFAULT 0,
@@ -103,7 +108,7 @@ async function runSchemaMigration() {
         updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS loop_cohort_retention (
         cohort_start        DATE NOT NULL,
         cohort_granularity  TEXT NOT NULL CHECK (cohort_granularity IN ('day', 'week', 'month')),
@@ -116,7 +121,7 @@ async function runSchemaMigration() {
         PRIMARY KEY (cohort_start, cohort_granularity, metric, snapshot_date)
       )
     `
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS loop_ltv_snapshot (
         snapshot_date           DATE NOT NULL,
         segment                 TEXT NOT NULL,
@@ -127,7 +132,7 @@ async function runSchemaMigration() {
       )
     `
     // Pacific-day P&L rollups — dashboard ranges sum these instead of live Shopify.
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS daily_metrics (
         date                          DATE PRIMARY KEY,
         revenue                       NUMERIC(14,4) NOT NULL DEFAULT 0,
@@ -184,7 +189,7 @@ async function runSchemaMigration() {
       )
     `
     // Single-row Loop Admin API snapshot — page load must not scan subscriptions.
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS loop_live_cache (
         id                   INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
         active_subscribers   INT NOT NULL DEFAULT 0,
@@ -194,7 +199,7 @@ async function runSchemaMigration() {
       )
     `
     // Cached time-to-second-order summary (Shopify scan via daily cron — not page load).
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS second_order_stats (
         id              INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
         as_of_date      DATE NOT NULL,
@@ -205,7 +210,7 @@ async function runSchemaMigration() {
     `
     // Per-selling-plan rebill retention (order #2…#6+) — daily Loop ingest.
     // cohort_key = 'all' for overall; 'YYYY-MM-01' for start-month cohorts.
-    await sql`
+    await tx`
       CREATE TABLE IF NOT EXISTS loop_rebill_retention (
         snapshot_date   DATE NOT NULL,
         as_of_date      DATE NOT NULL,
@@ -222,9 +227,7 @@ async function runSchemaMigration() {
       )
     `
     schemaReady = true
-  } finally {
-    await sql`SELECT pg_advisory_unlock(${SCHEMA_ADVISORY_LOCK})`
-  }
+  })
 }
 
 /** Shared DB handle after schema is ready — used by loop-metrics ingest helpers. */
