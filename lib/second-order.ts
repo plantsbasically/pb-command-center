@@ -460,7 +460,10 @@ export function makeSecondOrderChunkProgressHandler(ctx: {
 
 /**
  * Run the full windowed Shopify scan and write complete stats.
- * Holds the advisory lock for the duration.
+ *
+ * Advisory lock is claimed on a reserved connection only long enough to mark
+ * progress=running; Shopify HTTP runs after unlock so we never hold a session
+ * lock (or a reserved pool slot) across the scan.
  */
 export async function runSecondOrderRefreshJob(opts?: {
   lookbackDays?: number
@@ -468,25 +471,22 @@ export async function runSecondOrderRefreshJob(opts?: {
   pageDelayMs?: number
   chunkDays?: number
 }): Promise<{ ok: boolean; skipped?: boolean; result?: SecondOrderResult; error?: string }> {
-  const { getDb } = await import("./db")
-  const sql = await getDb()
-  const [lock] = await sql`SELECT pg_try_advisory_lock(${SECOND_ORDER_ADVISORY_LOCK}) AS ok`
-  if (!lock?.ok) {
-    return { ok: true, skipped: true }
-  }
-
   const startedAt = new Date().toISOString()
-  try {
-    const lookbackDays =
-      opts?.lookbackDays != null
-        ? opts.lookbackDays
-        : Number(process.env.SHOPIFY_SECOND_ORDER_LOOKBACK_DAYS || 180) || 180
-    const { todayPacific } = await import("./dates")
-    const asOfDate = opts?.asOfDate || todayPacific()
-    const windowStart = addDaysYmd(asOfDate, -lookbackDays)
-    const pageDelayMs = opts?.pageDelayMs ?? DEFAULT_PAGE_DELAY_MS
-    const chunkDays = opts?.chunkDays ?? DEFAULT_CHUNK_DAYS
+  const lookbackDays =
+    opts?.lookbackDays != null
+      ? opts.lookbackDays
+      : Number(process.env.SHOPIFY_SECOND_ORDER_LOOKBACK_DAYS || 180) || 180
+  const { todayPacific } = await import("./dates")
+  const asOfDate = opts?.asOfDate || todayPacific()
+  const windowStart = addDaysYmd(asOfDate, -lookbackDays)
+  const pageDelayMs = opts?.pageDelayMs ?? DEFAULT_PAGE_DELAY_MS
+  const chunkDays = opts?.chunkDays ?? DEFAULT_CHUNK_DAYS
 
+  const { getDb } = await import("./db")
+  const { withTryAdvisoryLock } = await import("./advisory-lock")
+  const sql = await getDb()
+
+  const claim = await withTryAdvisoryLock(sql, SECOND_ORDER_ADVISORY_LOCK, async () => {
     await writeProgress({
       asOfDate,
       lookbackDays,
@@ -503,7 +503,14 @@ export async function runSecondOrderRefreshJob(opts?: {
         startedAt,
       },
     })
+    return true
+  })
+  if (!claim.acquired) {
+    inProcessJobRunning = false
+    return { ok: true, skipped: true }
+  }
 
+  try {
     const { fetchOrdersWindowed, dateRangeChunks } = await import("./shopify")
     const chunks = dateRangeChunks(windowStart, asOfDate, chunkDays)
 
@@ -532,6 +539,7 @@ export async function runSecondOrderRefreshJob(opts?: {
       startedAt,
       writeProgress,
     })
+    // Shopify HTTP — outside advisory lock
     const { orders, coveredFrom, coveredTo } = await fetchOrdersWindowed(windowStart, asOfDate, {
       chunkDays,
       pageDelayMs,
@@ -598,7 +606,6 @@ export async function runSecondOrderRefreshJob(opts?: {
     }
     return { ok: false, error: message }
   } finally {
-    await sql`SELECT pg_advisory_unlock(${SECOND_ORDER_ADVISORY_LOCK})`
     inProcessJobRunning = false
   }
 }

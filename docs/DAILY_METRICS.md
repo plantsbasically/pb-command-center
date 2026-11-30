@@ -21,7 +21,7 @@ Persisted P&L per **America/Los_Angeles** calendar day so date-range switching i
 | `status` | `in_progress` (today) \| `complete` |
 | `updated_at` | Last refresh |
 
-Schema is created in `lib/db.ts` `ensureSchema` (same advisory-lock pattern as Loop tables).
+Schema is created in `lib/db.ts` `ensureSchema` under a **transaction-scoped** advisory lock (`pg_advisory_xact_lock` on a reserved connection) so lock/unlock cannot hit different pool backends.
 
 Also: `loop_live_cache` (single row) holds active subscribers + MRR so page load never scans Loop Admin API.
 
@@ -51,7 +51,7 @@ Suggested cadence: **every 10–15 minutes**.
 
 ### B) In-process scheduler
 
-When `DAILY_METRICS_CRON_SECRET` is set and `DAILY_METRICS_INPROCESS_SCHEDULER` is not `0`, `instrumentation.ts` starts a ~12‑minute ticker on Node boot. Concurrent runs are safe via `pg_try_advisory_lock(872014002)`.
+When `DAILY_METRICS_CRON_SECRET` is set and `DAILY_METRICS_INPROCESS_SCHEDULER` is not `0`, `instrumentation.ts` starts a ~12‑minute ticker on Node boot. Concurrent runs are gated by an in-process mutex plus a brief `pg_try_advisory_lock(872014002)` claim on a **reserved** connection (unlocked before ShipFusion HTTP so the session lock is never held across external calls).
 
 ### What cron refreshes
 

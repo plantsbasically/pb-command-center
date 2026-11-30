@@ -639,81 +639,104 @@ export interface RefreshResult {
 }
 
 /**
+ * In-process mutex: overlapping cron ticks / HTTP refresh handlers in one Node
+ * process must not double-pull ShipFusion. Cross-process exclusion uses a brief
+ * try_advisory_lock claim (released before ShipFusion HTTP).
+ */
+let inProcessRefresh: Promise<RefreshResult> | null = null
+
+const SKIPPED_EMPTY: Omit<RefreshResult, "reason"> = {
+  ok: true,
+  skipped: true,
+  refreshed: [],
+  skippedComplete: [],
+  errors: [],
+}
+
+/** Brief cross-process claim; lock is never held across ShipFusion HTTP. */
+async function claimDailyMetricsRefresh(): Promise<boolean> {
+  const { getDb } = await import("./db")
+  const { withTryAdvisoryLock } = await import("./advisory-lock")
+  const sql = await getDb()
+  const gate = await withTryAdvisoryLock(sql, DAILY_METRICS_ADVISORY_LOCK, async () => true)
+  return gate.acquired
+}
+
+/**
  * Cron refresh: today (in_progress) always; yesterday a few times after
- * midnight PT (until ~06:00 PT) then mark complete. Uses advisory lock.
+ * midnight PT (until ~06:00 PT) then mark complete.
+ *
+ * Session advisory lock is acquired on a reserved connection and released
+ * before ShipFusion/Shopify HTTP (see claimDailyMetricsRefresh). Same-process
+ * overlap is gated by inProcessRefresh.
  */
 export async function runCronRefresh(now: Date = new Date()): Promise<RefreshResult> {
-  const { getDb } = await import("./db")
-  const { todayPacific, yesterdayPacific, pacificHour } = await import("./dates")
-  const sql = await getDb()
+  if (inProcessRefresh) {
+    return { ...SKIPPED_EMPTY, reason: "in-process refresh running" }
+  }
+  inProcessRefresh = runCronRefreshBody(now).finally(() => {
+    inProcessRefresh = null
+  })
+  return inProcessRefresh
+}
 
-  const locked = await sql`SELECT pg_try_advisory_lock(${DAILY_METRICS_ADVISORY_LOCK}) AS ok`
-  if (!locked[0]?.ok) {
-    return {
-      ok: true,
-      skipped: true,
-      reason: "another refresh holds the advisory lock",
-      refreshed: [],
-      skippedComplete: [],
-      errors: [],
-    }
+async function runCronRefreshBody(now: Date): Promise<RefreshResult> {
+  const claimed = await claimDailyMetricsRefresh()
+  if (!claimed) {
+    return { ...SKIPPED_EMPTY, reason: "another refresh holds the advisory lock" }
   }
 
+  const { todayPacific, yesterdayPacific, pacificHour } = await import("./dates")
   const refreshed: string[] = []
   const skippedComplete: string[] = []
   const errors: { date: string; error: string }[] = []
 
+  const today = todayPacific(now)
+  const yesterday = yesterdayPacific(now)
+  const hour = pacificHour(now)
+
+  // Always refresh today as in_progress (ShipFusion HTTP — outside advisory lock)
   try {
-    const today = todayPacific(now)
-    const yesterday = yesterdayPacific(now)
-    const hour = pacificHour(now)
-
-    // Always refresh today as in_progress
-    try {
-      await refreshDay(today, "in_progress")
-      refreshed.push(today)
-    } catch (err: any) {
-      errors.push({ date: today, error: err?.message || String(err) })
-    }
-
-    // Yesterday: refresh while early morning PT (catch late data), then complete
-    const yesterdayStatus: DailyMetricsStatus = hour < 6 ? "in_progress" : "complete"
-    // Also refresh yesterday a few times in the first hours; after 6am PT once more if still in_progress
-    const existing = await getDailyMetricsRange(yesterday, yesterday)
-    const needsYesterday =
-      hour < 6 ||
-      existing.length === 0 ||
-      existing[0].status === "in_progress" ||
-      hour === 6
-
-    if (needsYesterday) {
-      try {
-        await refreshDay(yesterday, yesterdayStatus)
-        refreshed.push(yesterday)
-      } catch (err: any) {
-        errors.push({ date: yesterday, error: err?.message || String(err) })
-      }
-    } else {
-      skippedComplete.push(yesterday)
-    }
-
-    // Background Loop cache refresh (does not block on failure)
-    let loopCache: RefreshResult["loopCache"]
-    try {
-      const { refreshLoopLiveCache } = await import("./loop-cache")
-      const loop = await refreshLoopLiveCache()
-      loopCache = {
-        activeSubscribers: loop.activeSubscribers,
-        subscriberMRR: loop.subscriberMRR,
-      }
-    } catch (err: any) {
-      console.warn("Loop cache refresh during cron failed:", err?.message)
-    }
-
-    return { ok: errors.length === 0, refreshed, skippedComplete, errors, loopCache }
-  } finally {
-    await sql`SELECT pg_advisory_unlock(${DAILY_METRICS_ADVISORY_LOCK})`
+    await refreshDay(today, "in_progress")
+    refreshed.push(today)
+  } catch (err: any) {
+    errors.push({ date: today, error: err?.message || String(err) })
   }
+
+  // Yesterday: refresh while early morning PT (catch late data), then complete
+  const yesterdayStatus: DailyMetricsStatus = hour < 6 ? "in_progress" : "complete"
+  const existing = await getDailyMetricsRange(yesterday, yesterday)
+  const needsYesterday =
+    hour < 6 ||
+    existing.length === 0 ||
+    existing[0].status === "in_progress" ||
+    hour === 6
+
+  if (needsYesterday) {
+    try {
+      await refreshDay(yesterday, yesterdayStatus)
+      refreshed.push(yesterday)
+    } catch (err: any) {
+      errors.push({ date: yesterday, error: err?.message || String(err) })
+    }
+  } else {
+    skippedComplete.push(yesterday)
+  }
+
+  // Background Loop cache refresh (does not block on failure)
+  let loopCache: RefreshResult["loopCache"]
+  try {
+    const { refreshLoopLiveCache } = await import("./loop-cache")
+    const loop = await refreshLoopLiveCache()
+    loopCache = {
+      activeSubscribers: loop.activeSubscribers,
+      subscriberMRR: loop.subscriberMRR,
+    }
+  } catch (err: any) {
+    console.warn("Loop cache refresh during cron failed:", err?.message)
+  }
+
+  return { ok: errors.length === 0, refreshed, skippedComplete, errors, loopCache }
 }
 
 /**
@@ -725,63 +748,64 @@ export async function runBackfill(opts: {
   force?: boolean
   now?: Date
 }): Promise<RefreshResult> {
+  if (inProcessRefresh) {
+    return { ...SKIPPED_EMPTY, reason: "in-process refresh running" }
+  }
+  inProcessRefresh = runBackfillBody(opts).finally(() => {
+    inProcessRefresh = null
+  })
+  return inProcessRefresh
+}
+
+async function runBackfillBody(opts: {
+  days?: number
+  force?: boolean
+  now?: Date
+}): Promise<RefreshResult> {
   const days = Math.max(1, Math.min(opts.days ?? 90, 366))
   const force = opts.force === true
   const now = opts.now ?? new Date()
 
-  const { getDb } = await import("./db")
-  const { todayPacific, addDaysISO, eachDateInclusive } = await import("./dates")
-  const sql = await getDb()
-
-  const locked = await sql`SELECT pg_try_advisory_lock(${DAILY_METRICS_ADVISORY_LOCK}) AS ok`
-  if (!locked[0]?.ok) {
-    return {
-      ok: true,
-      skipped: true,
-      reason: "another refresh holds the advisory lock",
-      refreshed: [],
-      skippedComplete: [],
-      errors: [],
-    }
+  const claimed = await claimDailyMetricsRefresh()
+  if (!claimed) {
+    return { ...SKIPPED_EMPTY, reason: "another refresh holds the advisory lock" }
   }
 
+  const { todayPacific, addDaysISO, eachDateInclusive } = await import("./dates")
   const refreshed: string[] = []
   const skippedComplete: string[] = []
   const errors: { date: string; error: string }[] = []
 
-  try {
-    const today = todayPacific(now)
-    const start = addDaysISO(today, -(days - 1))
-    const allDates = eachDateInclusive(start, today)
-    const existing = await getDailyMetricsRange(start, today)
-    const byDate = new Map(existing.map((r) => [r.date, r]))
+  const today = todayPacific(now)
+  const start = addDaysISO(today, -(days - 1))
+  const allDates = eachDateInclusive(start, today)
+  const existing = await getDailyMetricsRange(start, today)
+  const byDate = new Map(existing.map((r) => [r.date, r]))
 
-    for (const date of allDates) {
-      const isToday = date === today
-      const row = byDate.get(date)
-      if (!force && !isToday && row?.status === "complete") {
-        skippedComplete.push(date)
-        continue
-      }
-      try {
-        await refreshDay(date, isToday ? "in_progress" : "complete")
-        refreshed.push(date)
-      } catch (err: any) {
-        errors.push({ date, error: err?.message || String(err) })
-      }
+  // ShipFusion/Shopify per day — outside advisory lock (in-process mutex held)
+  for (const date of allDates) {
+    const isToday = date === today
+    const row = byDate.get(date)
+    if (!force && !isToday && row?.status === "complete") {
+      skippedComplete.push(date)
+      continue
     }
-
     try {
-      const { refreshLoopLiveCache } = await import("./loop-cache")
-      await refreshLoopLiveCache()
-    } catch {
-      /* ignore */
+      await refreshDay(date, isToday ? "in_progress" : "complete")
+      refreshed.push(date)
+    } catch (err: any) {
+      errors.push({ date, error: err?.message || String(err) })
     }
-
-    return { ok: errors.length === 0, refreshed, skippedComplete, errors }
-  } finally {
-    await sql`SELECT pg_advisory_unlock(${DAILY_METRICS_ADVISORY_LOCK})`
   }
+
+  try {
+    const { refreshLoopLiveCache } = await import("./loop-cache")
+    await refreshLoopLiveCache()
+  } catch {
+    /* ignore */
+  }
+
+  return { ok: errors.length === 0, refreshed, skippedComplete, errors }
 }
 
 /**
