@@ -226,6 +226,14 @@ async function runSchemaMigration() {
         PRIMARY KEY (snapshot_date, plan_key, cohort_key, order_number)
       )
     `
+    // Single-row admin settings (Amazon halo %, etc.) — same pattern as gift mappings.
+    await tx`
+      CREATE TABLE IF NOT EXISTS app_settings (
+        id         INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+        payload    JSONB NOT NULL DEFAULT '{}',
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `
     schemaReady = true
   })
 }
@@ -450,6 +458,56 @@ export async function saveGiftMappings(
   const jsonPayload = JSON.parse(JSON.stringify(payload)) as Parameters<typeof sql.json>[0]
   await sql`
     INSERT INTO subscription_gift_mappings (id, payload, updated_at)
+    VALUES (1, ${sql.json(jsonPayload)}, NOW())
+    ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
+  `
+  return payload
+}
+
+export interface AppSettings {
+  /** Share of Amazon new customers credited to Meta (0–100). */
+  amazonHaloPct: number
+}
+
+/** Keep in sync with lib/blended-cac DEFAULT_AMAZON_HALO_PCT (avoid static import for strip-types). */
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  amazonHaloPct: 20,
+}
+
+function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
+  const pct = Number(raw?.amazonHaloPct)
+  return {
+    amazonHaloPct: Number.isFinite(pct)
+      ? Math.min(100, Math.max(0, pct))
+      : DEFAULT_APP_SETTINGS.amazonHaloPct,
+  }
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+  const sql = getSql()
+  await ensureSchema()
+  const rows = await sql`SELECT payload FROM app_settings WHERE id = 1`
+  if (rows.length === 0) {
+    await saveAppSettings(DEFAULT_APP_SETTINGS)
+    return { ...DEFAULT_APP_SETTINGS }
+  }
+  return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
+}
+
+export async function saveAppSettings(
+  data: Partial<AppSettings>
+): Promise<AppSettings> {
+  const sql = getSql()
+  await ensureSchema()
+  const current = await (async () => {
+    const rows = await sql`SELECT payload FROM app_settings WHERE id = 1`
+    if (rows.length === 0) return { ...DEFAULT_APP_SETTINGS }
+    return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
+  })()
+  const payload = normalizeAppSettings({ ...current, ...data })
+  const jsonPayload = JSON.parse(JSON.stringify(payload)) as Parameters<typeof sql.json>[0]
+  await sql`
+    INSERT INTO app_settings (id, payload, updated_at)
     VALUES (1, ${sql.json(jsonPayload)}, NOW())
     ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
   `

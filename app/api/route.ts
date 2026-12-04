@@ -45,13 +45,23 @@ export async function GET(req: NextRequest) {
       const { buildMetricsForRange } = await import("@/lib/build-metrics")
       const { getLoopMetricsSummary } = await import("@/lib/loop-metrics")
       const needsSeparateDaily = !(dateStart === today && dateEnd === today)
-      const [rangeData, dailyData, loopMetrics, extras] = await Promise.all([
+      const [rangeData, dailyData, loopMetrics, extras, appSettings] = await Promise.all([
         buildMetricsForRange(dateStart, dateEnd),
         needsSeparateDaily ? buildMetricsForRange(today, today) : Promise.resolve(null),
         getLoopMetricsSummary(dateStart, dateEnd),
         loadRetentionExtras(),
+        loadAppSettings(),
       ])
       const dailySource = dailyData || rangeData
+      const acquisition = await buildAcquisitionForResponse({
+        metrics: rangeData.metrics,
+        channelSpend: rangeData.twData?.channelSpend,
+        attributedRevenue: rangeData.twData?.attributedRevenue,
+        amazonOrders: rangeData.twData?.amazonOrders,
+        loopMetrics,
+        extras,
+        amazonHaloPct: appSettings.amazonHaloPct,
+      })
       responseData = assembleResponse({
         dateStart,
         dateEnd,
@@ -92,14 +102,18 @@ export async function GET(req: NextRequest) {
         cohortProjection: extras.cohortProjection,
         secondOrder: extras.secondOrder,
         rebillRetention: extras.rebillRetention,
+        blendedCacCard: acquisition.blendedCac,
+        cacPayback: acquisition.cacPayback,
+        appSettings,
       })
     } else {
       const { getMetricsFromDailyStore } = await import("@/lib/daily-metrics")
       const { getLoopMetricsSummary } = await import("@/lib/loop-metrics")
-      const [store, loopMetrics, extras] = await Promise.all([
+      const [store, loopMetrics, extras, appSettings] = await Promise.all([
         getMetricsFromDailyStore(dateStart, dateEnd, { bust }),
         getLoopMetricsSummary(dateStart, dateEnd),
         loadRetentionExtras(),
+        loadAppSettings(),
       ])
 
       const summed = store.summed
@@ -120,23 +134,35 @@ export async function GET(req: NextRequest) {
         .filter((d) => d.source === "shipfusion" || d.source === "mixed")
         .map((d) => d.date)
 
+      const twData = {
+        ...summed.twData,
+        amazonRevenue: summed.metrics.amazonRevenue,
+        amazonOrders: 0,
+        tiktokRevenue: summed.metrics.tiktokRevenue,
+        tiktokOrderRevenue: 0,
+        tiktokOrders: 0,
+        tiktokFees: summed.metrics.tiktokFees,
+        twCogs: 0,
+        twCustomExpenses: 0,
+      }
+
+      const acquisition = await buildAcquisitionForResponse({
+        metrics: summed.metrics,
+        channelSpend: twData.channelSpend,
+        attributedRevenue: twData.attributedRevenue,
+        amazonOrders: twData.amazonOrders,
+        loopMetrics,
+        extras,
+        amazonHaloPct: appSettings.amazonHaloPct,
+      })
+
       responseData = assembleResponse({
         dateStart,
         dateEnd,
         todayISO: today,
         range: {
           metrics: summed.metrics,
-          twData: {
-            ...summed.twData,
-            amazonRevenue: summed.metrics.amazonRevenue,
-            amazonOrders: 0,
-            tiktokRevenue: summed.metrics.tiktokRevenue,
-            tiktokOrderRevenue: 0,
-            tiktokOrders: 0,
-            tiktokFees: summed.metrics.tiktokFees,
-            twCogs: 0,
-            twCustomExpenses: 0,
-          },
+          twData,
           subscriptionRevenue: summed.subscriptionRevenue,
           subscriptionOrderCount: summed.subscriptionOrderCount,
           giftStats: summed.giftStats,
@@ -184,6 +210,15 @@ export async function GET(req: NextRequest) {
             ltvCac: {
               ltv: "Loop loop_ltv_snapshot customer-weighted subscriber segments (Order1–Order4+); fallback TW uniqueCustomerSales",
               cac: "Shopify-attributable ad spend (blended − Amazon Ads − TikTok ads) ÷ Shopify new customers",
+            },
+            blendedCac: {
+              formula: "Shopify-attributable ad spend ÷ (Shopify new + Amazon halo % × Amazon new)",
+              amazonNew: "TW amazonOrders when present; else Amazon revenue ÷ Shopify AOV",
+              halo: "Admin setting amazonHaloPct (default 20%)",
+            },
+            cacPayback: {
+              formula: "CM-LTV by horizon from margin×AOV×expected orders; target = D90 − fixed/new",
+              note: "Additive card only — does not change CM / Net Profit / Shopify CAC.",
             },
           },
           _shopifyDebug: null,
@@ -235,6 +270,9 @@ export async function GET(req: NextRequest) {
         cohortProjection: extras.cohortProjection,
         secondOrder: extras.secondOrder,
         rebillRetention: extras.rebillRetention,
+        blendedCacCard: acquisition.blendedCac,
+        cacPayback: acquisition.cacPayback,
+        appSettings,
       })
     }
 
@@ -310,6 +348,9 @@ function assembleResponse(opts: {
   cohortProjection?: any
   secondOrder?: any
   rebillRetention?: any
+  blendedCacCard?: any
+  cacPayback?: any
+  appSettings?: { amazonHaloPct: number }
 }) {
   const {
     dateStart,
@@ -324,6 +365,9 @@ function assembleResponse(opts: {
     cohortProjection,
     secondOrder,
     rebillRetention,
+    blendedCacCard,
+    cacPayback,
+    appSettings,
   } = opts
 
   // Hero must use the selected range totals (summed daily_metrics / live range).
@@ -357,6 +401,9 @@ function assembleResponse(opts: {
     cohortProjection: cohortProjection || null,
     secondOrder: secondOrder || null,
     rebillRetention: rebillRetention || null,
+    blendedCacCard: blendedCacCard || null,
+    cacPayback: cacPayback || null,
+    appSettings: appSettings || { amazonHaloPct: 20 },
     // Primary hero payload (range). Kept under dailyContribution for UI compat.
     dailyContribution: contributionMargin,
     contributionMargin,
@@ -382,4 +429,35 @@ async function loadRetentionExtras() {
     getLatestRebillRetention().catch(() => null),
   ])
   return { cohortProjection, secondOrder, rebillRetention }
+}
+
+async function loadAppSettings() {
+  try {
+    const { getAppSettings } = await import("@/lib/db")
+    return await getAppSettings()
+  } catch {
+    return { amazonHaloPct: 20 }
+  }
+}
+
+async function buildAcquisitionForResponse(opts: {
+  metrics: any
+  channelSpend: any
+  attributedRevenue?: number
+  amazonOrders?: number
+  loopMetrics: any
+  extras: { secondOrder: any; rebillRetention: any }
+  amazonHaloPct: number
+}) {
+  const { buildAcquisitionCards } = await import("@/lib/acquisition-cards")
+  return buildAcquisitionCards({
+    metrics: opts.metrics,
+    channelSpend: opts.channelSpend || {},
+    attributedRevenue: opts.attributedRevenue,
+    amazonOrders: opts.amazonOrders ?? 0,
+    loopNewSubscribers: opts.loopMetrics?.newSubscribers ?? null,
+    rebillCells: opts.extras.rebillRetention?.cells ?? null,
+    oneTimeCumulative: opts.extras.secondOrder?.oneTime?.cumulative ?? null,
+    amazonHaloPct: opts.amazonHaloPct,
+  })
 }
