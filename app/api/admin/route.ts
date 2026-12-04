@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getBasicAuthHeader, authHeaders } from "@/lib/auth"
-import { getCogsVariants, saveCogsVariants, getFixedCosts, saveFixedCosts, addFulfillmentInvoice, deleteFulfillmentInvoice, getFulfillmentInvoices, addAmazonFeeInvoice, deleteAmazonFeeInvoice, getAmazonFeeInvoices, getGiftMappings, saveGiftMappings } from "@/lib/db"
+import { getCogsVariants, saveCogsVariants, getFixedCosts, saveFixedCosts, addFulfillmentInvoice, deleteFulfillmentInvoice, getFulfillmentInvoices, addAmazonFeeInvoice, deleteAmazonFeeInvoice, getAmazonFeeInvoices, getGiftMappings, saveGiftMappings, getAppSettings, saveAppSettings } from "@/lib/db"
 
 function checkAuth(req: NextRequest) {
   const auth = getBasicAuthHeader(req.headers.get("authorization"))
@@ -91,6 +91,18 @@ export async function PUT(req: NextRequest) {
       const saved = await saveGiftMappings({
         giftSkus: data.giftSkus || [],
         plans: data.plans || [],
+      })
+      return NextResponse.json({ ok: true, data: saved })
+    }
+
+    if (action === "getAppSettings") {
+      const settings = await getAppSettings()
+      return NextResponse.json({ ok: true, data: settings })
+    }
+
+    if (action === "updateAppSettings") {
+      const saved = await saveAppSettings({
+        amazonHaloPct: data.amazonHaloPct,
       })
       return NextResponse.json({ ok: true, data: saved })
     }
