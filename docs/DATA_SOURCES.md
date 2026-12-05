@@ -159,7 +159,7 @@ Additive card only — does **not** change CM / Net Profit / Shopify CAC.
 | --- | --- |
 | **Amazon orders** | TW `amazonOrders` stored per day in `daily_metrics.amazon_orders` when refreshed. Older rows (0) fall back to Amazon revenue ÷ **Amazon AOV** (admin setting, default **$66** ≈ 90-day Amazon AOV). |
 | **Amazon new** | Orders × **new-to-brand share** (admin setting, default **53%** from Amazon Brand Analytics → Customer Loyalty Analytics). |
-| **Halo** | Admin `amazonHaloPct` (default 20%) of Amazon new credited to Meta / Shopify-attributable spend. |
+| **Halo** | Admin `amazonHaloPct` (default 15%; existing saved value is never reset) of Amazon new credited to Meta / Shopify-attributable spend. |
 | **Formula** | Shopify-attributable ad spend ÷ (Shopify new + halo × Amazon new). |
 
 Shopify new customers (denominator for Shopify CAC / blended) are unique buyers whose Shopify `customer.created_at` falls in the Pacific range among non-voided/non-refunded orders — **not** Triple Whale’s “new customer orders” metric (see PR notes when comparing the two).

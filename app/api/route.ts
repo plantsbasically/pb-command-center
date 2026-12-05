@@ -221,7 +221,7 @@ export async function GET(req: NextRequest) {
                 "TW amazonOrders from daily_metrics when present; else Amazon revenue ÷ Amazon AOV (default $66)",
               amazonNew:
                 "Amazon orders × amazonNewToBrandShare (default 53% from Amazon Brand Analytics Customer Loyalty Analytics)",
-              halo: "Admin setting amazonHaloPct (default 20%)",
+              halo: "Admin setting amazonHaloPct (default 15%)",
             },
             cacPayback: {
               formula: "CM-LTV by horizon from margin×AOV×expected orders; target = D90 − fixed/new",
@@ -415,7 +415,7 @@ function assembleResponse(opts: {
     blendedCacCard: blendedCacCard || null,
     cacPayback: cacPayback || null,
     appSettings: appSettings || {
-      amazonHaloPct: 20,
+      amazonHaloPct: 15,
       amazonAov: 66,
       amazonNewToBrandShare: 0.53,
     },
@@ -451,7 +451,7 @@ async function loadAppSettings() {
     const { getAppSettings } = await import("@/lib/db")
     return await getAppSettings()
   } catch {
-    return { amazonHaloPct: 20, amazonAov: 66, amazonNewToBrandShare: 0.53 }
+    return { amazonHaloPct: 15, amazonAov: 66, amazonNewToBrandShare: 0.53 }
   }
 }
 

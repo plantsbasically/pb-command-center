@@ -24,8 +24,8 @@ export interface ChannelSpendForCac {
   amazonAds: number
 }
 
-/** Conservative default: credit 20% of Amazon new customers to Meta halo. */
-export const DEFAULT_AMAZON_HALO_PCT = 20
+/** Default: credit 15% of Amazon new customers to Meta halo. */
+export const DEFAULT_AMAZON_HALO_PCT = 15
 
 /**
  * Default Amazon AOV for order estimates when TW amazonOrders is missing.

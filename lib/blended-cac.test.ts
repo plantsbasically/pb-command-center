@@ -102,24 +102,31 @@ describe("computeBlendedCac Last 30d fixture (Nov 4–Dec 4)", () => {
     amazonNewToBrandShare: 0.53,
     revenue: 2070790.66,
     attributedRevenue: 1629634.85,
-    amazonHaloPct: 20,
+    amazonHaloPct: 15,
   }
 
-  it("lands near ~$130 Blended CAC at 20% halo with Amazon AOV + 53% NTB", () => {
+  it("lands near ~$131 Blended CAC at 15% halo with Amazon AOV + 53% NTB", () => {
     // Prior bug treated every Amazon order as new and used Shopify AOV (~$81)
     // → ~$124. Corrected: orders = 512925/66 ≈ 7772; new = 7772×0.53 ≈ 4119;
-    // halo customers ≈ 824; blended new ≈ 11464; CAC ≈ 1475340/11464 ≈ $129.
+    // halo 15% → ≈ 618; blended new ≈ 11258; CAC ≈ 1475340/11258 ≈ $131.
     const r = computeBlendedCac(base)
-    assert.ok(Math.abs(r.blendedCac - 128.7) < 1.5, `got ${r.blendedCac}`)
+    assert.ok(Math.abs(r.blendedCac - 131.05) < 1.5, `got ${r.blendedCac}`)
     assert.ok(Math.abs(r.metaOnlyCac - 134.65) < 0.5)
     assert.ok(Math.abs(r.blendedMer - 1.382) < 0.01)
     assert.equal(r.amazonNewCustomersSource, "revenue_over_aov_estimate")
-    assert.equal(r.amazonHaloPct, 20)
+    assert.equal(r.amazonHaloPct, 15)
     assert.equal(r.amazonAov, 66)
     assert.equal(r.amazonNewToBrandShare, 0.53)
     assert.match(r.explainTooltip, /Amazon halo|halo/i)
     assert.match(r.assumptionsNote, /Amazon AOV|Brand Analytics/i)
     assert.match(r.assumptionsNote, /53%|new-to-brand/i)
+  })
+
+  it("defaults halo to 15% when omitted", () => {
+    const { amazonHaloPct: _omit, ...withoutHalo } = base
+    const r = computeBlendedCac(withoutHalo)
+    assert.equal(r.amazonHaloPct, DEFAULT_AMAZON_HALO_PCT)
+    assert.equal(DEFAULT_AMAZON_HALO_PCT, 15)
   })
 
   it("uses live amazonOrders × NTB share when provided", () => {

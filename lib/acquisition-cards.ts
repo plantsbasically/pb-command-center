@@ -36,7 +36,7 @@ export async function buildAcquisitionCards(opts: {
       if (amazonAov == null) amazonAov = settings.amazonAov
       if (amazonNewToBrandShare == null) amazonNewToBrandShare = settings.amazonNewToBrandShare
     } catch {
-      if (haloPct == null) haloPct = 20
+      if (haloPct == null) haloPct = 15
       if (amazonAov == null) amazonAov = 66
       if (amazonNewToBrandShare == null) amazonNewToBrandShare = 0.53
     }

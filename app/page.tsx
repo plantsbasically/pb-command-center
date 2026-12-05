@@ -436,8 +436,8 @@ export default function Dashboard() {
   const [blendedCacTipOpen, setBlendedCacTipOpen] = useState(false)
   const [cacPayback, setCacPayback] = useState<CacPaybackCard | null>(null)
   const [cacPaybackTipOpen, setCacPaybackTipOpen] = useState(false)
-  const [amazonHaloPct, setAmazonHaloPct] = useState(20)
-  const [haloDraft, setHaloDraft] = useState("20")
+  const [amazonHaloPct, setAmazonHaloPct] = useState(15)
+  const [haloDraft, setHaloDraft] = useState("15")
   const [amazonAov, setAmazonAov] = useState(66)
   const [amazonAovDraft, setAmazonAovDraft] = useState("66")
   const [amazonNewToBrandShare, setAmazonNewToBrandShare] = useState(0.53)
@@ -2704,7 +2704,7 @@ export default function Dashboard() {
             <label className="block text-xs text-zinc-500">
               <span className="font-medium text-zinc-700">Halo %</span>
               <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
-                Share of Amazon new credited to Meta (default 20%)
+                Share of Amazon new credited to Meta (default 15%)
               </span>
               <div className="flex items-center gap-2">
                 <input

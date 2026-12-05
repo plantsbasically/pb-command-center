@@ -481,10 +481,13 @@ export interface AppSettings {
 
 /**
  * Keep defaults in sync with lib/blended-cac (avoid static import for strip-types tests).
- * DEFAULT_AMAZON_HALO_PCT=20, DEFAULT_AMAZON_AOV=66, DEFAULT_AMAZON_NEW_TO_BRAND_SHARE=0.53
+ * DEFAULT_AMAZON_HALO_PCT=15, DEFAULT_AMAZON_AOV=66, DEFAULT_AMAZON_NEW_TO_BRAND_SHARE=0.53
+ *
+ * get/save never overwrite an existing saved amazonHaloPct with the default —
+ * only missing/invalid values fall back to 15.
  */
 const DEFAULT_APP_SETTINGS: AppSettings = {
-  amazonHaloPct: 20,
+  amazonHaloPct: 15,
   amazonAov: 66,
   amazonNewToBrandShare: 0.53,
 }
@@ -506,6 +509,19 @@ function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): App
   }
 }
 
+/** Drop undefined/null keys so a partial update cannot wipe a saved halo (or other fields). */
+function definedSettingsPatch(
+  data: Partial<AppSettings>
+): Partial<AppSettings> {
+  const patch: Partial<AppSettings> = {}
+  if (data.amazonHaloPct != null) patch.amazonHaloPct = data.amazonHaloPct
+  if (data.amazonAov != null) patch.amazonAov = data.amazonAov
+  if (data.amazonNewToBrandShare != null) {
+    patch.amazonNewToBrandShare = data.amazonNewToBrandShare
+  }
+  return patch
+}
+
 export async function getAppSettings(): Promise<AppSettings> {
   const sql = getSql()
   await ensureSchema()
@@ -514,6 +530,7 @@ export async function getAppSettings(): Promise<AppSettings> {
     await saveAppSettings(DEFAULT_APP_SETTINGS)
     return { ...DEFAULT_APP_SETTINGS }
   }
+  // Existing row wins: Kyle's saved halo (e.g. 15) is kept; only fill missing AOV/NTB.
   return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
 }
 
@@ -527,7 +544,7 @@ export async function saveAppSettings(
     if (rows.length === 0) return { ...DEFAULT_APP_SETTINGS }
     return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
   })()
-  const payload = normalizeAppSettings({ ...current, ...data })
+  const payload = normalizeAppSettings({ ...current, ...definedSettingsPatch(data) })
   const jsonPayload = JSON.parse(JSON.stringify(payload)) as Parameters<typeof sql.json>[0]
   await sql`
     INSERT INTO app_settings (id, payload, updated_at)
