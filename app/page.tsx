@@ -249,6 +249,34 @@ interface NattyCacCard {
   subtitle: string
 }
 
+interface MetaSpendSignalCard {
+  signal: "SCALE" | "HOLD" | "CUT" | null
+  label: string
+  reason: string
+  enoughData: boolean
+  metaNcac: number | null
+  maxMetaCacTarget: number | null
+  nattyCac: number | null
+  nattyTarget: number
+  nattyCeiling: number
+  ncacCutLine: number
+  amazonHaloPct: number
+  amazonNewToBrandShare: number
+  haloCreditFraction: number
+  metaAdSpend: number
+  shopifyNewCustomers: number
+  amazonOrders: number
+  amazonHaloCustomers: number
+  attributedNewCustomers: number
+  amazonOrdersSource: "amazon_orders" | "revenue_over_aov_estimate" | null
+  dateStart: string
+  dateEnd: string
+  daysPresent: number
+  daysInWindow: number
+  subtitle: string
+  explainTooltip: string
+}
+
 interface CacPaybackHorizonRow {
   day: number
   expectedOrders: number
@@ -473,12 +501,20 @@ export default function Dashboard() {
   const [cacPaybackTipOpen, setCacPaybackTipOpen] = useState(false)
   const [nattyCacCard, setNattyCacCard] = useState<NattyCacCard | null>(null)
   const [nattyCacTipOpen, setNattyCacTipOpen] = useState(false)
+  const [metaSpendSignalCard, setMetaSpendSignalCard] = useState<MetaSpendSignalCard | null>(null)
+  const [metaSpendSignalTipOpen, setMetaSpendSignalTipOpen] = useState(false)
   const [amazonHaloPct, setAmazonHaloPct] = useState(15)
   const [haloDraft, setHaloDraft] = useState("15")
   const [amazonAov, setAmazonAov] = useState(66)
   const [amazonAovDraft, setAmazonAovDraft] = useState("66")
   const [amazonNewToBrandShare, setAmazonNewToBrandShare] = useState(0.53)
   const [ntbDraft, setNtbDraft] = useState("53")
+  const [nattyCacTarget, setNattyCacTarget] = useState(46)
+  const [nattyTargetDraft, setNattyTargetDraft] = useState("46")
+  const [nattyCacCeiling, setNattyCacCeiling] = useState(54)
+  const [nattyCeilingDraft, setNattyCeilingDraft] = useState("54")
+  const [metaNcacCutLine, setMetaNcacCutLine] = useState(100)
+  const [ncacCutDraft, setNcacCutDraft] = useState("100")
   const [savingHalo, setSavingHalo] = useState(false)
   const [cohortProjection, setCohortProjection] = useState<CohortProjectionData | null>(null)
   const [cohortTipOpen, setCohortTipOpen] = useState(false)
@@ -557,6 +593,7 @@ export default function Dashboard() {
       setBlendedCacCard(json.blendedCacCard || null)
       setCacPayback(json.cacPayback || null)
       setNattyCacCard(json.nattyCacCard || null)
+      setMetaSpendSignalCard(json.metaSpendSignalCard || null)
       if (json.appSettings?.amazonHaloPct != null) {
         setAmazonHaloPct(json.appSettings.amazonHaloPct)
         setHaloDraft(String(json.appSettings.amazonHaloPct))
@@ -569,6 +606,18 @@ export default function Dashboard() {
         const share = Number(json.appSettings.amazonNewToBrandShare)
         setAmazonNewToBrandShare(share)
         setNtbDraft(String(Math.round(share * 1000) / 10)) // e.g. 53
+      }
+      if (json.appSettings?.nattyCacTarget != null) {
+        setNattyCacTarget(json.appSettings.nattyCacTarget)
+        setNattyTargetDraft(String(json.appSettings.nattyCacTarget))
+      }
+      if (json.appSettings?.nattyCacCeiling != null) {
+        setNattyCacCeiling(json.appSettings.nattyCacCeiling)
+        setNattyCeilingDraft(String(json.appSettings.nattyCacCeiling))
+      }
+      if (json.appSettings?.metaNcacCutLine != null) {
+        setMetaNcacCutLine(json.appSettings.metaNcacCutLine)
+        setNcacCutDraft(String(json.appSettings.metaNcacCutLine))
       }
       setCohortProjection(json.cohortProjection || null)
       const rebill = (json.rebillRetention || null) as RebillRetentionData | null
@@ -693,6 +742,9 @@ export default function Dashboard() {
       const ntbShare = Number.isFinite(ntbRaw)
         ? Math.min(1, Math.max(0, ntbRaw > 1 ? ntbRaw / 100 : ntbRaw))
         : 0.53
+      const nattyTarget = Math.max(0.01, parseFloat(nattyTargetDraft) || 46)
+      const nattyCeiling = Math.max(0.01, parseFloat(nattyCeilingDraft) || 54)
+      const ncacCut = Math.max(0.01, parseFloat(ncacCutDraft) || 100)
       const res = await fetch("/api/admin", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -702,6 +754,9 @@ export default function Dashboard() {
             amazonHaloPct: pct,
             amazonAov: aov,
             amazonNewToBrandShare: ntbShare,
+            nattyCacTarget: nattyTarget,
+            nattyCacCeiling: nattyCeiling,
+            metaNcacCutLine: ncacCut,
           },
         }),
       })
@@ -713,6 +768,12 @@ export default function Dashboard() {
         setAmazonAovDraft(String(json.data.amazonAov))
         setAmazonNewToBrandShare(json.data.amazonNewToBrandShare)
         setNtbDraft(String(Math.round(json.data.amazonNewToBrandShare * 1000) / 10))
+        setNattyCacTarget(json.data.nattyCacTarget)
+        setNattyTargetDraft(String(json.data.nattyCacTarget))
+        setNattyCacCeiling(json.data.nattyCacCeiling)
+        setNattyCeilingDraft(String(json.data.nattyCacCeiling))
+        setMetaNcacCutLine(json.data.metaNcacCutLine)
+        setNcacCutDraft(String(json.data.metaNcacCutLine))
         fetchData(true)
       } else {
         setError(json.error || "Failed to save Amazon CAC settings")
@@ -898,6 +959,14 @@ export default function Dashboard() {
         : nattyCacCard?.trailing7d?.status === "red"
           ? "negative"
           : ""
+  const metaSignalCls =
+    metaSpendSignalCard?.signal === "SCALE"
+      ? "positive"
+      : metaSpendSignalCard?.signal === "HOLD"
+        ? "warning"
+        : metaSpendSignalCard?.signal === "CUT"
+          ? "negative"
+          : "text-zinc-400"
 
   if (!m && loading && !error) {
     return (
@@ -1607,6 +1676,106 @@ export default function Dashboard() {
             </div>
           </div>
         )}
+
+        {/* Meta Spend Signal — top of CAC section */}
+        <div className="space-y-2">
+          <div className="text-[11px] uppercase tracking-wide text-zinc-400 font-medium px-0.5">
+            Meta spend decision
+          </div>
+          <div className="card relative group max-w-3xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className={`metric-big text-2xl md:text-3xl ${metaSignalCls}`}>
+                  {metaSpendSignalCard?.label || "—"}
+                </div>
+                <div className="metric-label mt-1 flex items-center gap-1.5">
+                  Meta Spend Signal
+                  <button
+                    type="button"
+                    className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
+                    aria-label="What is Meta Spend Signal?"
+                    aria-expanded={metaSpendSignalTipOpen}
+                    title={metaSpendSignalCard?.explainTooltip || "Meta Spend Signal"}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setMetaSpendSignalTipOpen((o) => !o)
+                    }}
+                    onBlur={() => setMetaSpendSignalTipOpen(false)}
+                  >
+                    ?
+                  </button>
+                </div>
+              </div>
+              <div className="text-right text-xs leading-snug">
+                <div className="text-zinc-400">7d ending yesterday (PT)</div>
+                <div className="font-semibold text-zinc-700">
+                  {metaSpendSignalCard
+                    ? `${metaSpendSignalCard.dateStart} → ${metaSpendSignalCard.dateEnd}`
+                    : "—"}
+                </div>
+                {metaSpendSignalCard?.enoughData && metaSpendSignalCard.reason && (
+                  <div className={`text-[11px] mt-0.5 max-w-[16rem] ${metaSignalCls}`}>
+                    {metaSpendSignalCard.reason}
+                  </div>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-zinc-600 mt-2 leading-snug">
+              {metaSpendSignalCard?.subtitle ||
+                "Trailing 7 days ending yesterday. Meta nCAC credits Meta with ~8% of Amazon orders as halo."}
+            </p>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Meta nCAC vs target</div>
+                <div className="font-semibold">
+                  {metaSpendSignalCard?.metaNcac != null ? fmt(metaSpendSignalCard.metaNcac) : "—"}
+                  <span className="text-zinc-400 font-normal">
+                    {" "}
+                    /{" "}
+                    {metaSpendSignalCard?.maxMetaCacTarget != null
+                      ? fmt(metaSpendSignalCard.maxMetaCacTarget)
+                      : "—"}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">
+                  Natty CAC vs ${metaSpendSignalCard?.nattyTarget ?? nattyCacTarget}/$
+                  {metaSpendSignalCard?.nattyCeiling ?? nattyCacCeiling}
+                </div>
+                <div className="font-semibold">
+                  {metaSpendSignalCard?.nattyCac != null ? fmt(metaSpendSignalCard.nattyCac) : "—"}
+                  <span className="text-zinc-400 font-normal">
+                    {" "}
+                    (cut Meta nCAC &gt; $
+                    {metaSpendSignalCard?.ncacCutLine ?? metaNcacCutLine})
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="text-xs text-zinc-400 mt-3 leading-snug">
+              {metaSpendSignalCard
+                ? `Meta spend ÷ (${metaSpendSignalCard.shopifyNewCustomers.toLocaleString()} Shopify new + ~${Math.round(
+                    metaSpendSignalCard.haloCreditFraction * 100
+                  )}% × ${Math.round(metaSpendSignalCard.amazonOrders).toLocaleString()} Amazon orders)${
+                    metaSpendSignalCard.amazonOrdersSource === "revenue_over_aov_estimate"
+                      ? " · Amazon orders≈rev÷AOV"
+                      : ""
+                  } · ${metaSpendSignalCard.daysPresent}/${metaSpendSignalCard.daysInWindow} days`
+                : "Loading Meta Spend Signal…"}
+            </div>
+            {metaSpendSignalCard?.explainTooltip && (
+              <div
+                role="tooltip"
+                className={`absolute z-20 left-0 right-0 top-full mt-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg ${
+                  metaSpendSignalTipOpen ? "block" : "hidden group-hover:block"
+                }`}
+              >
+                {metaSpendSignalCard.explainTooltip}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* New-customer CAC pair: Blended CAC vs Max target */}
         <div className="space-y-2">
@@ -2850,15 +3019,16 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Amazon CAC assumptions (admin settings) */}
+        {/* Amazon / CAC assumptions (admin settings) */}
         <div className="card">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
             <div>
-              <h2 className="font-semibold text-base">Amazon CAC assumptions</h2>
+              <h2 className="font-semibold text-base">Amazon / CAC assumptions</h2>
               <p className="text-xs text-zinc-400 mt-1 leading-snug max-w-xl">
-                Used only for Blended CAC (not CM / Net Profit). Amazon new = orders × new-to-brand share;
-                then halo % of those are credited to Meta. Orders prefer TW <code className="text-[11px]">amazonOrders</code>{" "}
-                stored in daily_metrics; otherwise revenue ÷ Amazon AOV.
+                Used for Blended CAC, Meta nCAC, and the Meta Spend Signal (not CM / Net Profit). Amazon new =
+                orders × new-to-brand share; then halo % of those are credited to Meta. Orders prefer TW{" "}
+                <code className="text-[11px]">amazonOrders</code> stored in daily_metrics; otherwise revenue ÷
+                Amazon AOV.
               </p>
             </div>
             <button
@@ -2927,6 +3097,60 @@ export default function Dashboard() {
                 <span className="text-sm text-zinc-500">%</span>
               </div>
             </label>
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">Natty target ($)</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                Green / SCALE band for Natty CAC (default $46)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-500">$</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={0.01}
+                  value={nattyTargetDraft}
+                  onChange={(e) => setNattyTargetDraft(e.target.value)}
+                  className="w-24 text-right"
+                  aria-label="Natty CAC target"
+                />
+              </div>
+            </label>
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">Natty ceiling ($)</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                CUT when Natty CAC exceeds this (default $54)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-500">$</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={0.01}
+                  value={nattyCeilingDraft}
+                  onChange={(e) => setNattyCeilingDraft(e.target.value)}
+                  className="w-24 text-right"
+                  aria-label="Natty CAC ceiling"
+                />
+              </div>
+            </label>
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">nCAC cut line ($)</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                CUT when Meta nCAC exceeds this (default $100)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-500">$</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={0.01}
+                  value={ncacCutDraft}
+                  onChange={(e) => setNcacCutDraft(e.target.value)}
+                  className="w-24 text-right"
+                  aria-label="Meta nCAC cut line"
+                />
+              </div>
+            </label>
           </div>
           <div className="text-xs text-zinc-500 mt-3">
             Saved: halo <strong className="text-zinc-700">{amazonHaloPct}%</strong>
@@ -2935,6 +3159,11 @@ export default function Dashboard() {
             <strong className="text-zinc-700">
               {Math.round(amazonNewToBrandShare * 1000) / 10}%
             </strong>
+            {" · "}Natty{" "}
+            <strong className="text-zinc-700">
+              ${nattyCacTarget}/${nattyCacCeiling}
+            </strong>
+            {" · "}nCAC cut <strong className="text-zinc-700">${metaNcacCutLine}</strong>
             {blendedCacCard?.amazonNewCustomersSource === "revenue_over_aov_estimate" && (
               <> · currently estimating orders from revenue ÷ Amazon AOV (older rows lack TW orders)</>
             )}

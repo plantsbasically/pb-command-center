@@ -172,9 +172,21 @@ Kyle’s Triple Whale custom metric. Additive card only — does **not** change 
 | --- | --- |
 | **Formula** | All TW blended ad spend ÷ (Shopify orders + Amazon orders) — **every** order, not new customers |
 | **Primary window** | Trailing **7 Pacific days ending yesterday** (shown even when the dashboard range differs) |
-| **Targets** | ≤ **$46** green; **$46–$54** amber; **> $54** red |
+| **Targets** | ≤ **Natty target** (default **$46**) green; target–ceiling amber; **> ceiling** (default **$54**) red — editable in Amazon / CAC settings |
 | **Amazon orders** | `daily_metrics.amazon_orders` when present; else Amazon revenue ÷ Amazon AOV |
 | **Spend channels** | Blended total includes Meta / Google / Amazon Ads / TikTok / others TW reports; channel lines already stored on daily_metrics |
+
+### Meta Spend Signal (SCALE / HOLD / CUT)
+
+Display-only decision card at the top of the CAC section. Does **not** change CM / profit / existing CAC math.
+
+| Piece | Source |
+| --- | --- |
+| **Meta nCAC** | Meta (Facebook) ad spend ÷ (Shopify new customers + halo% × NTB% × Amazon orders) on trailing **7 Pacific days ending yesterday** |
+| **Halo credit** | Same admin halo + NTB settings as Blended CAC (default 15% × 53% ≈ **8%** of Amazon orders) |
+| **SCALE** | Meta nCAC ≤ Max Meta CAC target **and** Natty CAC ≤ Natty target |
+| **CUT** | Meta nCAC > nCAC cut line (default **$100**) **or** Natty CAC > Natty ceiling |
+| **HOLD** | Otherwise; **Not enough data** when inputs are missing |
 
 ### Cohort retention + projection (dashboard)
 

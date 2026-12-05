@@ -58,10 +58,16 @@ export interface NattyCacCardResult {
   subtitle: string
 }
 
-export function nattyCacStatus(cac: number): NattyCacStatus {
+export function nattyCacStatus(
+  cac: number,
+  target: number = NATTY_CAC_TARGET,
+  ceiling: number = NATTY_CAC_CEILING
+): NattyCacStatus {
+  const t = Number.isFinite(target) && target > 0 ? target : NATTY_CAC_TARGET
+  const c = Number.isFinite(ceiling) && ceiling > 0 ? ceiling : NATTY_CAC_CEILING
   if (!Number.isFinite(cac) || cac <= 0) return "unknown"
-  if (cac <= NATTY_CAC_TARGET) return "green"
-  if (cac <= NATTY_CAC_CEILING) return "amber"
+  if (cac <= t) return "green"
+  if (cac <= c) return "amber"
   return "red"
 }
 
@@ -158,6 +164,10 @@ export function computeNattyCacWindow(opts: {
   dateStart: string
   dateEnd: string
   daysPresent?: number
+  /** Optional override (admin setting); defaults to $46. */
+  target?: number
+  /** Optional override (admin setting); defaults to $54. */
+  ceiling?: number
 }): NattyCacWindowResult {
   const totalAdSpend = Math.max(0, Number(opts.totalAdSpend) || 0)
   const shopifyOrders = Math.max(0, Number(opts.shopifyOrders) || 0)
@@ -170,7 +180,15 @@ export function computeNattyCacWindow(opts: {
   const nattyCac = totalOrders > 0 ? totalAdSpend / totalOrders : 0
   const channelSpend = normalizeChannelSpend(opts.channelSpend)
   const missingNotes = buildMissingSpendNotes(totalAdSpend, channelSpend)
-  const status = nattyCacStatus(nattyCac)
+  const target =
+    opts.target != null && Number.isFinite(Number(opts.target)) && Number(opts.target) > 0
+      ? Number(opts.target)
+      : NATTY_CAC_TARGET
+  const ceiling =
+    opts.ceiling != null && Number.isFinite(Number(opts.ceiling)) && Number(opts.ceiling) > 0
+      ? Number(opts.ceiling)
+      : NATTY_CAC_CEILING
+  const status = nattyCacStatus(nattyCac, target, ceiling)
 
   const daysInWindow =
     opts.dateStart && opts.dateEnd
@@ -193,7 +211,7 @@ export function computeNattyCacWindow(opts: {
   const explainTooltip = [
     `Natty CAC ($${nattyCac.toFixed(0)}) = all ad spend ($${totalAdSpend.toFixed(0)}) ÷ (${shopifyOrders.toLocaleString()} Shopify orders + ${amazonEst.amazonOrders.toFixed(0)} Amazon orders = ${totalOrders.toFixed(0)}).`,
     `Window ${opts.dateStart} → ${opts.dateEnd} Pacific (${daysPresent}/${daysInWindow} days present).`,
-    `Target ≤ $${NATTY_CAC_TARGET}; hard ceiling $${NATTY_CAC_CEILING}.`,
+    `Target ≤ $${target.toFixed(0)}; hard ceiling $${ceiling.toFixed(0)}.`,
     amazonOrdersNote + ".",
     missingNotes.length ? missingNotes.join(" ") : "Named channel spend is included in the blended total.",
   ].join(" ")
@@ -215,8 +233,7 @@ export function computeNattyCacWindow(opts: {
     channelSpend,
     missingNotes,
     explainTooltip,
-    subtitle:
-      "Cost per ORDER across all channels (includes repeat and subscription orders). Daily efficiency check; target ≤ $46, ceiling $54.",
+    subtitle: `Cost per ORDER across all channels (includes repeat and subscription orders). Daily efficiency check; target ≤ $${target.toFixed(0)}, ceiling $${ceiling.toFixed(0)}.`,
   }
 }
 
@@ -271,16 +288,27 @@ export function buildNattyCacCard(opts: {
     dateEnd: string
     daysPresent?: number
   } | null
+  /** Admin setting override; defaults to $46 / $54. */
+  target?: number
+  ceiling?: number
 }): NattyCacCardResult {
-  const trailing7d = computeNattyCacWindow(opts.trailing7d)
+  const target =
+    opts.target != null && Number.isFinite(Number(opts.target)) && Number(opts.target) > 0
+      ? Number(opts.target)
+      : NATTY_CAC_TARGET
+  const ceiling =
+    opts.ceiling != null && Number.isFinite(Number(opts.ceiling)) && Number(opts.ceiling) > 0
+      ? Number(opts.ceiling)
+      : NATTY_CAC_CEILING
+  const trailing7d = computeNattyCacWindow({ ...opts.trailing7d, target, ceiling })
   const selectedRange = opts.selectedRange
-    ? computeNattyCacWindow(opts.selectedRange)
+    ? computeNattyCacWindow({ ...opts.selectedRange, target, ceiling })
     : null
   return {
     trailing7d,
     selectedRange,
-    target: NATTY_CAC_TARGET,
-    ceiling: NATTY_CAC_CEILING,
-    subtitle: NATTY_CAC_SUBTITLE,
+    target,
+    ceiling,
+    subtitle: `Cost per ORDER across all channels (includes repeat and subscription orders). Daily efficiency check; target ≤ $${target.toFixed(0)}, ceiling $${ceiling.toFixed(0)}.`,
   }
 }
