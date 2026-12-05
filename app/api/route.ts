@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { getBasicAuthHeader, authHeaders } from "@/lib/auth"
 import { todayPacific } from "@/lib/dates"
 import { buildContributionHero } from "@/lib/contribution-hero"
+import { nattyTrailing7dWindow } from "@/lib/natty-cac"
 
 // Allow up to 90s — live fallback / missing-day compute can still page Shopify
 export const maxDuration = 90
@@ -53,6 +54,7 @@ export async function GET(req: NextRequest) {
         loadAppSettings(),
       ])
       const dailySource = dailyData || rangeData
+      const trailing7d = await loadTrailing7dForNatty({ live: true, amazonAov: appSettings.amazonAov })
       const acquisition = await buildAcquisitionForResponse({
         metrics: rangeData.metrics,
         channelSpend: rangeData.twData?.channelSpend,
@@ -63,6 +65,9 @@ export async function GET(req: NextRequest) {
         amazonHaloPct: appSettings.amazonHaloPct,
         amazonAov: appSettings.amazonAov,
         amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
+        dateStart,
+        dateEnd,
+        trailing7d,
       })
       responseData = assembleResponse({
         dateStart,
@@ -106,6 +111,7 @@ export async function GET(req: NextRequest) {
         rebillRetention: extras.rebillRetention,
         blendedCacCard: acquisition.blendedCac,
         cacPayback: acquisition.cacPayback,
+        nattyCacCard: acquisition.nattyCac,
         appSettings,
       })
     } else {
@@ -148,6 +154,10 @@ export async function GET(req: NextRequest) {
         twCustomExpenses: 0,
       }
 
+      const trailing7d = await loadTrailing7dForNatty({
+        live: false,
+        amazonAov: appSettings.amazonAov,
+      })
       const acquisition = await buildAcquisitionForResponse({
         metrics: summed.metrics,
         channelSpend: twData.channelSpend,
@@ -158,6 +168,10 @@ export async function GET(req: NextRequest) {
         amazonHaloPct: appSettings.amazonHaloPct,
         amazonAov: appSettings.amazonAov,
         amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
+        dateStart,
+        dateEnd,
+        daysPresent: summed.daysUsed?.length,
+        trailing7d,
       })
 
       responseData = assembleResponse({
@@ -227,6 +241,12 @@ export async function GET(req: NextRequest) {
               formula: "CM-LTV by horizon from margin×AOV×expected orders; target = D90 − fixed/new",
               note: "Additive card only — does not change CM / Net Profit / Shopify CAC.",
             },
+            nattyCac: {
+              formula: "All TW blended ad spend ÷ (Shopify orders + Amazon orders)",
+              window: "Trailing 7 Pacific days ending yesterday (primary); selected range optional",
+              targets: "≤ $46 green; $46–$54 amber; > $54 red",
+              note: "Matches Kyle's TW custom Natty CAC. Not new-customer CAC.",
+            },
           },
           _shopifyDebug: null,
           ltvCac: store.ltvCac,
@@ -279,6 +299,7 @@ export async function GET(req: NextRequest) {
         rebillRetention: extras.rebillRetention,
         blendedCacCard: acquisition.blendedCac,
         cacPayback: acquisition.cacPayback,
+        nattyCacCard: acquisition.nattyCac,
         appSettings,
       })
     }
@@ -357,6 +378,7 @@ function assembleResponse(opts: {
   rebillRetention?: any
   blendedCacCard?: any
   cacPayback?: any
+  nattyCacCard?: any
   appSettings?: {
     amazonHaloPct: number
     amazonAov: number
@@ -378,6 +400,7 @@ function assembleResponse(opts: {
     rebillRetention,
     blendedCacCard,
     cacPayback,
+    nattyCacCard,
     appSettings,
   } = opts
 
@@ -414,6 +437,7 @@ function assembleResponse(opts: {
     rebillRetention: rebillRetention || null,
     blendedCacCard: blendedCacCard || null,
     cacPayback: cacPayback || null,
+    nattyCacCard: nattyCacCard || null,
     appSettings: appSettings || {
       amazonHaloPct: 15,
       amazonAov: 66,
@@ -455,6 +479,54 @@ async function loadAppSettings() {
   }
 }
 
+async function loadTrailing7dForNatty(opts: {
+  live: boolean
+  amazonAov: number
+}): Promise<{
+  totalAdSpend: number
+  shopifyOrders: number
+  amazonOrders: number
+  amazonRevenue: number
+  channelSpend: any
+  dateStart: string
+  dateEnd: string
+  daysPresent: number
+} | null> {
+  const window = nattyTrailing7dWindow()
+  try {
+    if (opts.live) {
+      const { buildMetricsForRange } = await import("@/lib/build-metrics")
+      const built = await buildMetricsForRange(window.start, window.end)
+      return {
+        totalAdSpend: built.metrics.adSpend,
+        shopifyOrders: built.metrics.ordersCount,
+        amazonOrders: built.twData?.amazonOrders || 0,
+        amazonRevenue: built.metrics.amazonRevenue,
+        channelSpend: built.twData?.channelSpend || {},
+        dateStart: window.start,
+        dateEnd: window.end,
+        daysPresent: 7,
+      }
+    }
+    const { getDailyMetricsRange, sumDailyMetricsRows } = await import("@/lib/daily-metrics")
+    const rows = await getDailyMetricsRange(window.start, window.end)
+    const summed = sumDailyMetricsRows(rows, { start: window.start, end: window.end })
+    return {
+      totalAdSpend: summed.metrics.adSpend,
+      shopifyOrders: summed.metrics.ordersCount,
+      amazonOrders: summed.twData.amazonOrders || 0,
+      amazonRevenue: summed.metrics.amazonRevenue,
+      channelSpend: summed.twData.channelSpend,
+      dateStart: window.start,
+      dateEnd: window.end,
+      daysPresent: summed.daysUsed.length,
+    }
+  } catch (err: any) {
+    console.warn("Natty CAC trailing-7d load failed:", err?.message || err)
+    return null
+  }
+}
+
 async function buildAcquisitionForResponse(opts: {
   metrics: any
   channelSpend: any
@@ -465,6 +537,19 @@ async function buildAcquisitionForResponse(opts: {
   amazonHaloPct: number
   amazonAov: number
   amazonNewToBrandShare: number
+  dateStart?: string
+  dateEnd?: string
+  daysPresent?: number
+  trailing7d?: {
+    totalAdSpend: number
+    shopifyOrders: number
+    amazonOrders: number
+    amazonRevenue: number
+    channelSpend?: any
+    dateStart: string
+    dateEnd: string
+    daysPresent?: number
+  } | null
 }) {
   const { buildAcquisitionCards } = await import("@/lib/acquisition-cards")
   return buildAcquisitionCards({
@@ -478,5 +563,9 @@ async function buildAcquisitionForResponse(opts: {
     amazonHaloPct: opts.amazonHaloPct,
     amazonAov: opts.amazonAov,
     amazonNewToBrandShare: opts.amazonNewToBrandShare,
+    dateStart: opts.dateStart,
+    dateEnd: opts.dateEnd,
+    daysPresent: opts.daysPresent,
+    trailing7d: opts.trailing7d,
   })
 }

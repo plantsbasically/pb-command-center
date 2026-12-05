@@ -164,6 +164,18 @@ Additive card only — does **not** change CM / Net Profit / Shopify CAC.
 
 Shopify new customers (denominator for Shopify CAC / blended) are unique buyers whose Shopify `customer.created_at` falls in the Pacific range among non-voided/non-refunded orders — **not** Triple Whale’s “new customer orders” metric (see PR notes when comparing the two).
 
+### Natty CAC (total-spend / per-order)
+
+Kyle’s Triple Whale custom metric. Additive card only — does **not** change CM.
+
+| Piece | Source |
+| --- | --- |
+| **Formula** | All TW blended ad spend ÷ (Shopify orders + Amazon orders) — **every** order, not new customers |
+| **Primary window** | Trailing **7 Pacific days ending yesterday** (shown even when the dashboard range differs) |
+| **Targets** | ≤ **$46** green; **$46–$54** amber; **> $54** red |
+| **Amazon orders** | `daily_metrics.amazon_orders` when present; else Amazon revenue ÷ Amazon AOV |
+| **Spend channels** | Blended total includes Meta / Google / Amazon Ads / TikTok / others TW reports; channel lines already stored on daily_metrics |
+
 ### Cohort retention + projection (dashboard)
 
 `GET /api` also returns `cohortProjection` built from the latest `loop_cohort_retention` monthly snapshot (`lib/cohort-projection.ts` / `lib/cohort-dashboard.ts`):
