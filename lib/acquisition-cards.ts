@@ -22,15 +22,23 @@ export async function buildAcquisitionCards(opts: {
   rebillCells?: RebillRetentionCellLite[] | null
   oneTimeCumulative?: SecondOrderCumPoint[] | null
   amazonHaloPct?: number
+  amazonAov?: number
+  amazonNewToBrandShare?: number
 }): Promise<{ blendedCac: BlendedCacResult; cacPayback: CacPaybackResult; amazonHaloPct: number }> {
   let haloPct = opts.amazonHaloPct
-  if (haloPct == null) {
+  let amazonAov = opts.amazonAov
+  let amazonNewToBrandShare = opts.amazonNewToBrandShare
+  if (haloPct == null || amazonAov == null || amazonNewToBrandShare == null) {
     try {
       const { getAppSettings } = await import("./db")
       const settings = await getAppSettings()
-      haloPct = settings.amazonHaloPct
+      if (haloPct == null) haloPct = settings.amazonHaloPct
+      if (amazonAov == null) amazonAov = settings.amazonAov
+      if (amazonNewToBrandShare == null) amazonNewToBrandShare = settings.amazonNewToBrandShare
     } catch {
-      haloPct = 20
+      if (haloPct == null) haloPct = 15
+      if (amazonAov == null) amazonAov = 66
+      if (amazonNewToBrandShare == null) amazonNewToBrandShare = 0.53
     }
   }
 
@@ -40,7 +48,8 @@ export async function buildAcquisitionCards(opts: {
     shopifyNewCustomers: opts.metrics.newCustomers,
     amazonOrders: opts.amazonOrders ?? 0,
     amazonRevenue: opts.metrics.amazonRevenue,
-    aov: opts.metrics.aov,
+    amazonAov,
+    amazonNewToBrandShare,
     revenue: opts.metrics.revenue,
     attributedRevenue: opts.attributedRevenue,
     amazonHaloPct: haloPct,

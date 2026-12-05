@@ -207,6 +207,8 @@ interface BlendedCacCard {
   amazonHaloCustomers: number
   blendedNewCustomers: number
   amazonRevenue: number
+  amazonAov: number
+  amazonNewToBrandShare: number
   aovUsedForEstimate: number | null
   explainTooltip: string
   assumptionsNote: string
@@ -434,8 +436,12 @@ export default function Dashboard() {
   const [blendedCacTipOpen, setBlendedCacTipOpen] = useState(false)
   const [cacPayback, setCacPayback] = useState<CacPaybackCard | null>(null)
   const [cacPaybackTipOpen, setCacPaybackTipOpen] = useState(false)
-  const [amazonHaloPct, setAmazonHaloPct] = useState(20)
-  const [haloDraft, setHaloDraft] = useState("20")
+  const [amazonHaloPct, setAmazonHaloPct] = useState(15)
+  const [haloDraft, setHaloDraft] = useState("15")
+  const [amazonAov, setAmazonAov] = useState(66)
+  const [amazonAovDraft, setAmazonAovDraft] = useState("66")
+  const [amazonNewToBrandShare, setAmazonNewToBrandShare] = useState(0.53)
+  const [ntbDraft, setNtbDraft] = useState("53")
   const [savingHalo, setSavingHalo] = useState(false)
   const [cohortProjection, setCohortProjection] = useState<CohortProjectionData | null>(null)
   const [cohortTipOpen, setCohortTipOpen] = useState(false)
@@ -516,6 +522,15 @@ export default function Dashboard() {
       if (json.appSettings?.amazonHaloPct != null) {
         setAmazonHaloPct(json.appSettings.amazonHaloPct)
         setHaloDraft(String(json.appSettings.amazonHaloPct))
+      }
+      if (json.appSettings?.amazonAov != null) {
+        setAmazonAov(json.appSettings.amazonAov)
+        setAmazonAovDraft(String(json.appSettings.amazonAov))
+      }
+      if (json.appSettings?.amazonNewToBrandShare != null) {
+        const share = Number(json.appSettings.amazonNewToBrandShare)
+        setAmazonNewToBrandShare(share)
+        setNtbDraft(String(Math.round(share * 1000) / 10)) // e.g. 53
       }
       setCohortProjection(json.cohortProjection || null)
       const rebill = (json.rebillRetention || null) as RebillRetentionData | null
@@ -631,25 +646,38 @@ export default function Dashboard() {
     }
   }
 
-  const saveAmazonHalo = async () => {
+  const saveAmazonCacSettings = async () => {
     setSavingHalo(true)
     try {
       const pct = Math.min(100, Math.max(0, parseFloat(haloDraft) || 0))
+      const aov = Math.max(0.01, parseFloat(amazonAovDraft) || 66)
+      const ntbRaw = parseFloat(ntbDraft)
+      const ntbShare = Number.isFinite(ntbRaw)
+        ? Math.min(1, Math.max(0, ntbRaw > 1 ? ntbRaw / 100 : ntbRaw))
+        : 0.53
       const res = await fetch("/api/admin", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "updateAppSettings",
-          data: { amazonHaloPct: pct },
+          data: {
+            amazonHaloPct: pct,
+            amazonAov: aov,
+            amazonNewToBrandShare: ntbShare,
+          },
         }),
       })
       const json = await res.json()
       if (json.ok) {
         setAmazonHaloPct(json.data.amazonHaloPct)
         setHaloDraft(String(json.data.amazonHaloPct))
+        setAmazonAov(json.data.amazonAov)
+        setAmazonAovDraft(String(json.data.amazonAov))
+        setAmazonNewToBrandShare(json.data.amazonNewToBrandShare)
+        setNtbDraft(String(Math.round(json.data.amazonNewToBrandShare * 1000) / 10))
         fetchData(true)
       } else {
-        setError(json.error || "Failed to save Amazon halo %")
+        setError(json.error || "Failed to save Amazon CAC settings")
       }
     } catch (err: any) {
       setError(err.message)
@@ -1596,10 +1624,10 @@ export default function Dashboard() {
             </div>
             <div className="text-xs text-zinc-400 mt-3 leading-snug">
               {blendedCacCard
-                ? `Shopify spend ÷ (${blendedCacCard.shopifyNewCustomers.toLocaleString()} Shopify new + ${blendedCacCard.amazonHaloPct}% × ${Math.round(blendedCacCard.amazonNewCustomers).toLocaleString()} Amazon ${
+                ? `Shopify spend ÷ (${blendedCacCard.shopifyNewCustomers.toLocaleString()} Shopify new + ${blendedCacCard.amazonHaloPct}% × ${Math.round(blendedCacCard.amazonNewCustomers).toLocaleString()} Amazon new${
                     blendedCacCard.amazonNewCustomersSource === "revenue_over_aov_estimate"
-                      ? "est. from revenue÷AOV"
-                      : "orders"
+                      ? ` — orders≈rev÷$${Math.round(blendedCacCard.aovUsedForEstimate || blendedCacCard.amazonAov || amazonAov)} × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
+                      : ` — TW orders × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
                   })`
                 : "Shopify-attributable spend ÷ Shopify new + Amazon halo"}
             </div>
@@ -2652,42 +2680,96 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Amazon halo assumption (admin setting) */}
+        {/* Amazon CAC assumptions (admin settings) */}
         <div className="card">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-2">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
             <div>
-              <h2 className="font-semibold text-base">Amazon halo % (assumption)</h2>
+              <h2 className="font-semibold text-base">Amazon CAC assumptions</h2>
               <p className="text-xs text-zinc-400 mt-1 leading-snug max-w-xl">
-                Share of Amazon new customers credited to Meta when computing Blended CAC.
-                Conservative default is 20%. Saved like fixed costs via admin API (`updateAppSettings`).
+                Used only for Blended CAC (not CM / Net Profit). Amazon new = orders × new-to-brand share;
+                then halo % of those are credited to Meta. Orders prefer TW <code className="text-[11px]">amazonOrders</code>{" "}
+                stored in daily_metrics; otherwise revenue ÷ Amazon AOV.
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step={1}
-                value={haloDraft}
-                onChange={(e) => setHaloDraft(e.target.value)}
-                className="w-20 text-right"
-                aria-label="Amazon halo percent"
-              />
-              <span className="text-sm text-zinc-500">%</span>
-              <button
-                type="button"
-                onClick={saveAmazonHalo}
-                disabled={savingHalo}
-                className="btn-primary"
-              >
-                {savingHalo ? "Saving…" : "Save"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={saveAmazonCacSettings}
+              disabled={savingHalo}
+              className="btn-primary shrink-0"
+            >
+              {savingHalo ? "Saving…" : "Save"}
+            </button>
           </div>
-          <div className="text-xs text-zinc-500">
-            Current saved value: <strong className="text-zinc-700">{amazonHaloPct}%</strong>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">Halo %</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                Share of Amazon new credited to Meta (default 15%)
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={haloDraft}
+                  onChange={(e) => setHaloDraft(e.target.value)}
+                  className="w-20 text-right"
+                  aria-label="Amazon halo percent"
+                />
+                <span className="text-sm text-zinc-500">%</span>
+              </div>
+            </label>
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">Amazon AOV ($)</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                Fallback when TW orders missing (default $66, ~90-day Amazon AOV)
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-zinc-500">$</span>
+                <input
+                  type="number"
+                  min={1}
+                  step={0.01}
+                  value={amazonAovDraft}
+                  onChange={(e) => setAmazonAovDraft(e.target.value)}
+                  className="w-24 text-right"
+                  aria-label="Amazon AOV"
+                />
+              </div>
+            </label>
+            <label className="block text-xs text-zinc-500">
+              <span className="font-medium text-zinc-700">New-to-brand %</span>
+              <span className="block text-[11px] text-zinc-400 mt-0.5 mb-1">
+                Amazon Brand Analytics → Customer Loyalty Analytics (default 53%)
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={0.1}
+                  value={ntbDraft}
+                  onChange={(e) => setNtbDraft(e.target.value)}
+                  className="w-20 text-right"
+                  aria-label="Amazon new-to-brand percent"
+                />
+                <span className="text-sm text-zinc-500">%</span>
+              </div>
+            </label>
+          </div>
+          <div className="text-xs text-zinc-500 mt-3">
+            Saved: halo <strong className="text-zinc-700">{amazonHaloPct}%</strong>
+            {" · "}AOV <strong className="text-zinc-700">${amazonAov}</strong>
+            {" · "}NTB{" "}
+            <strong className="text-zinc-700">
+              {Math.round(amazonNewToBrandShare * 1000) / 10}%
+            </strong>
             {blendedCacCard?.amazonNewCustomersSource === "revenue_over_aov_estimate" && (
-              <> · Amazon new customers estimated from revenue ÷ AOV (orders not in daily store)</>
+              <> · currently estimating orders from revenue ÷ Amazon AOV (older rows lack TW orders)</>
+            )}
+            {blendedCacCard?.amazonNewCustomersSource === "amazon_orders" && (
+              <> · using TW amazonOrders from daily_metrics</>
             )}
           </div>
         </div>

@@ -182,11 +182,17 @@ async function runSchemaMigration() {
         discount_other                NUMERIC(14,4) NOT NULL DEFAULT 0,
         ltv                           NUMERIC(14,4) NOT NULL DEFAULT 0,
         attributed_revenue            NUMERIC(14,4) NOT NULL DEFAULT 0,
+        amazon_orders                 NUMERIC(14,4) NOT NULL DEFAULT 0,
         status                        TEXT NOT NULL DEFAULT 'complete'
                                       CHECK (status IN ('complete', 'in_progress')),
         source                        TEXT,
         updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `
+    // Idempotent: older daily_metrics tables predate amazon_orders (TW amazonOrders).
+    await tx`
+      ALTER TABLE daily_metrics
+      ADD COLUMN IF NOT EXISTS amazon_orders NUMERIC(14,4) NOT NULL DEFAULT 0
     `
     // Single-row Loop Admin API snapshot — page load must not scan subscriptions.
     await tx`
@@ -467,20 +473,53 @@ export async function saveGiftMappings(
 export interface AppSettings {
   /** Share of Amazon new customers credited to Meta (0–100). */
   amazonHaloPct: number
+  /** Amazon AOV used when TW amazonOrders is missing (revenue ÷ AOV). */
+  amazonAov: number
+  /** Fraction 0–1 of Amazon orders that are new-to-brand (Brand Analytics CLA). */
+  amazonNewToBrandShare: number
 }
 
-/** Keep in sync with lib/blended-cac DEFAULT_AMAZON_HALO_PCT (avoid static import for strip-types). */
+/**
+ * Keep defaults in sync with lib/blended-cac (avoid static import for strip-types tests).
+ * DEFAULT_AMAZON_HALO_PCT=15, DEFAULT_AMAZON_AOV=66, DEFAULT_AMAZON_NEW_TO_BRAND_SHARE=0.53
+ *
+ * get/save never overwrite an existing saved amazonHaloPct with the default —
+ * only missing/invalid values fall back to 15.
+ */
 const DEFAULT_APP_SETTINGS: AppSettings = {
-  amazonHaloPct: 20,
+  amazonHaloPct: 15,
+  amazonAov: 66,
+  amazonNewToBrandShare: 0.53,
 }
 
 function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
   const pct = Number(raw?.amazonHaloPct)
+  const aov = Number(raw?.amazonAov)
+  const ntb = Number(raw?.amazonNewToBrandShare)
+  const ntbFraction = Number.isFinite(ntb) ? (ntb > 1 ? ntb / 100 : ntb) : NaN
   return {
     amazonHaloPct: Number.isFinite(pct)
       ? Math.min(100, Math.max(0, pct))
       : DEFAULT_APP_SETTINGS.amazonHaloPct,
+    amazonAov:
+      Number.isFinite(aov) && aov > 0 ? aov : DEFAULT_APP_SETTINGS.amazonAov,
+    amazonNewToBrandShare: Number.isFinite(ntbFraction)
+      ? Math.min(1, Math.max(0, ntbFraction))
+      : DEFAULT_APP_SETTINGS.amazonNewToBrandShare,
   }
+}
+
+/** Drop undefined/null keys so a partial update cannot wipe a saved halo (or other fields). */
+function definedSettingsPatch(
+  data: Partial<AppSettings>
+): Partial<AppSettings> {
+  const patch: Partial<AppSettings> = {}
+  if (data.amazonHaloPct != null) patch.amazonHaloPct = data.amazonHaloPct
+  if (data.amazonAov != null) patch.amazonAov = data.amazonAov
+  if (data.amazonNewToBrandShare != null) {
+    patch.amazonNewToBrandShare = data.amazonNewToBrandShare
+  }
+  return patch
 }
 
 export async function getAppSettings(): Promise<AppSettings> {
@@ -491,6 +530,7 @@ export async function getAppSettings(): Promise<AppSettings> {
     await saveAppSettings(DEFAULT_APP_SETTINGS)
     return { ...DEFAULT_APP_SETTINGS }
   }
+  // Existing row wins: Kyle's saved halo (e.g. 15) is kept; only fill missing AOV/NTB.
   return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
 }
 
@@ -504,7 +544,7 @@ export async function saveAppSettings(
     if (rows.length === 0) return { ...DEFAULT_APP_SETTINGS }
     return normalizeAppSettings(rows[0].payload as Partial<AppSettings>)
   })()
-  const payload = normalizeAppSettings({ ...current, ...data })
+  const payload = normalizeAppSettings({ ...current, ...definedSettingsPatch(data) })
   const jsonPayload = JSON.parse(JSON.stringify(payload)) as Parameters<typeof sql.json>[0]
   await sql`
     INSERT INTO app_settings (id, payload, updated_at)

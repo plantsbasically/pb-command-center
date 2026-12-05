@@ -101,9 +101,19 @@ export async function PUT(req: NextRequest) {
     }
 
     if (action === "updateAppSettings") {
-      const saved = await saveAppSettings({
-        amazonHaloPct: data.amazonHaloPct,
-      })
+      // Only forward defined fields — omit keys so saveAppSettings keeps
+      // any already-saved halo / AOV / NTB (e.g. Kyle's live 15% halo).
+      const patch: {
+        amazonHaloPct?: number
+        amazonAov?: number
+        amazonNewToBrandShare?: number
+      } = {}
+      if (data.amazonHaloPct != null) patch.amazonHaloPct = data.amazonHaloPct
+      if (data.amazonAov != null) patch.amazonAov = data.amazonAov
+      if (data.amazonNewToBrandShare != null) {
+        patch.amazonNewToBrandShare = data.amazonNewToBrandShare
+      }
+      const saved = await saveAppSettings(patch)
       return NextResponse.json({ ok: true, data: saved })
     }
 
