@@ -1,5 +1,5 @@
 /**
- * Assemble Blended CAC + CAC payback payloads for the dashboard API.
+ * Assemble Blended CAC + CAC payback + Natty CAC payloads for the dashboard API.
  * Additive only — does not mutate contribution-margin fields.
  */
 
@@ -10,6 +10,11 @@ import {
   type RebillRetentionCellLite,
   type SecondOrderCumPoint,
 } from "./cac-payback"
+import {
+  buildNattyCacCard,
+  nattyTrailing7dWindow,
+  type NattyCacCardResult,
+} from "./natty-cac"
 import type { MetricsResult } from "./calculations"
 import type { ChannelSpend } from "./triplewhale"
 
@@ -24,7 +29,30 @@ export async function buildAcquisitionCards(opts: {
   amazonHaloPct?: number
   amazonAov?: number
   amazonNewToBrandShare?: number
-}): Promise<{ blendedCac: BlendedCacResult; cacPayback: CacPaybackResult; amazonHaloPct: number }> {
+  /** Selected dashboard range bounds (for Natty selected-range comparison). */
+  dateStart?: string
+  dateEnd?: string
+  daysPresent?: number
+  /**
+   * Trailing 7d (ending yesterday PT) inputs. When omitted, Natty trailing7d
+   * falls back to the selected-range metrics (caller should prefer a real window).
+   */
+  trailing7d?: {
+    totalAdSpend: number
+    shopifyOrders: number
+    amazonOrders: number
+    amazonRevenue: number
+    channelSpend?: Partial<ChannelSpend> | null
+    dateStart: string
+    dateEnd: string
+    daysPresent?: number
+  } | null
+}): Promise<{
+  blendedCac: BlendedCacResult
+  cacPayback: CacPaybackResult
+  nattyCac: NattyCacCardResult
+  amazonHaloPct: number
+}> {
   let haloPct = opts.amazonHaloPct
   let amazonAov = opts.amazonAov
   let amazonNewToBrandShare = opts.amazonNewToBrandShare
@@ -69,5 +97,42 @@ export async function buildAcquisitionCards(opts: {
     currentBlendedCac: blendedCac.blendedCac,
   })
 
-  return { blendedCac, cacPayback, amazonHaloPct: blendedCac.amazonHaloPct }
+  const fallbackWindow = nattyTrailing7dWindow()
+  const trailingInputs = opts.trailing7d ?? {
+    totalAdSpend: opts.metrics.adSpend,
+    shopifyOrders: opts.metrics.ordersCount,
+    amazonOrders: opts.amazonOrders ?? 0,
+    amazonRevenue: opts.metrics.amazonRevenue,
+    channelSpend: opts.channelSpend,
+    dateStart: fallbackWindow.start,
+    dateEnd: fallbackWindow.end,
+    daysPresent: opts.daysPresent,
+  }
+
+  const selectedRange =
+    opts.dateStart && opts.dateEnd
+      ? {
+          totalAdSpend: opts.metrics.adSpend,
+          shopifyOrders: opts.metrics.ordersCount,
+          amazonOrders: opts.amazonOrders ?? 0,
+          amazonRevenue: opts.metrics.amazonRevenue,
+          amazonAov,
+          channelSpend: opts.channelSpend,
+          dateStart: opts.dateStart,
+          dateEnd: opts.dateEnd,
+          daysPresent: opts.daysPresent,
+        }
+      : null
+
+  const nattyCac = buildNattyCacCard({
+    trailing7d: { ...trailingInputs, amazonAov },
+    selectedRange,
+  })
+
+  return {
+    blendedCac,
+    cacPayback,
+    nattyCac,
+    amazonHaloPct: blendedCac.amazonHaloPct,
+  }
 }

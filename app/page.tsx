@@ -214,6 +214,41 @@ interface BlendedCacCard {
   assumptionsNote: string
 }
 
+interface NattyCacWindow {
+  nattyCac: number
+  totalAdSpend: number
+  shopifyOrders: number
+  amazonOrders: number
+  totalOrders: number
+  amazonOrdersSource: "amazon_orders" | "revenue_over_aov_estimate"
+  aovUsedForEstimate: number | null
+  dateStart: string
+  dateEnd: string
+  daysInWindow: number
+  daysPresent: number
+  status: "green" | "amber" | "red" | "unknown"
+  channelSpend: {
+    facebook: number
+    google: number
+    microsoft: number
+    tiktok: number
+    snapchat: number
+    pinterest: number
+    amazonAds: number
+  }
+  missingNotes: string[]
+  explainTooltip: string
+  subtitle: string
+}
+
+interface NattyCacCard {
+  trailing7d: NattyCacWindow
+  selectedRange: NattyCacWindow | null
+  target: number
+  ceiling: number
+  subtitle: string
+}
+
 interface CacPaybackHorizonRow {
   day: number
   expectedOrders: number
@@ -436,6 +471,8 @@ export default function Dashboard() {
   const [blendedCacTipOpen, setBlendedCacTipOpen] = useState(false)
   const [cacPayback, setCacPayback] = useState<CacPaybackCard | null>(null)
   const [cacPaybackTipOpen, setCacPaybackTipOpen] = useState(false)
+  const [nattyCacCard, setNattyCacCard] = useState<NattyCacCard | null>(null)
+  const [nattyCacTipOpen, setNattyCacTipOpen] = useState(false)
   const [amazonHaloPct, setAmazonHaloPct] = useState(15)
   const [haloDraft, setHaloDraft] = useState("15")
   const [amazonAov, setAmazonAov] = useState(66)
@@ -519,6 +556,7 @@ export default function Dashboard() {
       setLtvCac(json.ltvCac || null)
       setBlendedCacCard(json.blendedCacCard || null)
       setCacPayback(json.cacPayback || null)
+      setNattyCacCard(json.nattyCacCard || null)
       if (json.appSettings?.amazonHaloPct != null) {
         setAmazonHaloPct(json.appSettings.amazonHaloPct)
         setHaloDraft(String(json.appSettings.amazonHaloPct))
@@ -850,6 +888,14 @@ export default function Dashboard() {
       : cacPayback?.status === "amber"
         ? "warning"
         : cacPayback?.status === "red"
+          ? "negative"
+          : ""
+  const nattyStatusCls =
+    nattyCacCard?.trailing7d?.status === "green"
+      ? "positive"
+      : nattyCacCard?.trailing7d?.status === "amber"
+        ? "warning"
+        : nattyCacCard?.trailing7d?.status === "red"
           ? "negative"
           : ""
 
@@ -1562,170 +1608,294 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Blended CAC (Amazon halo) + CAC payback / max Meta CAC */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="card relative group">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className={`metric-big ${paybackStatusCls}`}>
-                  {blendedCacCard ? fmt(blendedCacCard.blendedCac) : "—"}
-                </div>
-                <div className="metric-label mt-1 flex items-center gap-1.5">
-                  Blended CAC
-                  <button
-                    type="button"
-                    className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
-                    aria-label="What is Blended CAC?"
-                    aria-expanded={blendedCacTipOpen}
-                    title={blendedCacCard?.explainTooltip || "Blended CAC with Amazon halo"}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setBlendedCacTipOpen((o) => !o)
-                    }}
-                    onBlur={() => setBlendedCacTipOpen(false)}
-                  >
-                    ?
-                  </button>
-                </div>
-              </div>
-              <div className="text-right text-xs text-zinc-500 leading-snug">
-                <div>
-                  Halo assumption{" "}
-                  <span className="font-semibold text-zinc-700">{amazonHaloPct}%</span>
-                </div>
-                <div className="text-[11px] text-amber-700/80 mt-0.5">adjustable below</div>
-              </div>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Meta-only CAC</div>
-                <div className="font-semibold">{blendedCacCard ? fmt(blendedCacCard.metaOnlyCac) : "—"}</div>
-              </div>
-              <div>
-                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Blended MER</div>
-                <div className="font-semibold">
-                  {blendedCacCard ? blendedCacCard.blendedMer.toFixed(2) + "×" : "—"}
-                </div>
-              </div>
-              <div>
-                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">TW Blended ROAS</div>
-                <div className="font-semibold">
-                  {blendedCacCard?.blendedRoas != null
-                    ? blendedCacCard.blendedRoas.toFixed(2) + "×"
-                    : twData?.blendedRoas
-                      ? twData.blendedRoas.toFixed(2) + "×"
-                      : "—"}
-                </div>
-              </div>
-              <div>
-                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">TW Blended CAC</div>
-                <div className="font-semibold">{twData ? fmt(twData.blendedCac) : "—"}</div>
-              </div>
-            </div>
-            <div className="text-xs text-zinc-400 mt-3 leading-snug">
-              {blendedCacCard
-                ? `Shopify spend ÷ (${blendedCacCard.shopifyNewCustomers.toLocaleString()} Shopify new + ${blendedCacCard.amazonHaloPct}% × ${Math.round(blendedCacCard.amazonNewCustomers).toLocaleString()} Amazon new${
-                    blendedCacCard.amazonNewCustomersSource === "revenue_over_aov_estimate"
-                      ? ` — orders≈rev÷$${Math.round(blendedCacCard.aovUsedForEstimate || blendedCacCard.amazonAov || amazonAov)} × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
-                      : ` — TW orders × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
-                  })`
-                : "Shopify-attributable spend ÷ Shopify new + Amazon halo"}
-            </div>
-            {blendedCacCard?.explainTooltip && (
-              <div
-                role="tooltip"
-                className={`absolute z-20 left-0 right-0 top-full mt-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg ${
-                  blendedCacTipOpen ? "block" : "hidden group-hover:block"
-                }`}
-              >
-                {blendedCacCard.explainTooltip}
-              </div>
-            )}
+        {/* New-customer CAC pair: Blended CAC vs Max target */}
+        <div className="space-y-2">
+          <div className="text-[11px] uppercase tracking-wide text-zinc-400 font-medium px-0.5">
+            New-customer CAC (compare these two)
           </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="card relative group">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className={`metric-big ${paybackStatusCls}`}>
+                    {blendedCacCard ? fmt(blendedCacCard.blendedCac) : "—"}
+                  </div>
+                  <div className="metric-label mt-1 flex items-center gap-1.5">
+                    Blended CAC
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
+                      aria-label="What is Blended CAC?"
+                      aria-expanded={blendedCacTipOpen}
+                      title={blendedCacCard?.explainTooltip || "Blended CAC with Amazon halo"}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setBlendedCacTipOpen((o) => !o)
+                      }}
+                      onBlur={() => setBlendedCacTipOpen(false)}
+                    >
+                      ?
+                    </button>
+                  </div>
+                </div>
+                <div className="text-right text-xs text-zinc-500 leading-snug">
+                  <div>
+                    Halo assumption{" "}
+                    <span className="font-semibold text-zinc-700">{amazonHaloPct}%</span>
+                  </div>
+                  <div className="text-[11px] text-amber-700/80 mt-0.5">adjustable below</div>
+                </div>
+              </div>
+              <p className="text-xs text-zinc-600 mt-2 leading-snug">
+                What each NEW customer actually cost: Shopify ad spend ÷ new Shopify customers + halo
+                share of new Amazon customers.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Meta-only CAC</div>
+                  <div className="font-semibold">{blendedCacCard ? fmt(blendedCacCard.metaOnlyCac) : "—"}</div>
+                </div>
+                <div>
+                  <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Blended MER</div>
+                  <div className="font-semibold">
+                    {blendedCacCard ? blendedCacCard.blendedMer.toFixed(2) + "×" : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-zinc-400 text-[11px] uppercase tracking-wide">TW Blended ROAS</div>
+                  <div className="font-semibold">
+                    {blendedCacCard?.blendedRoas != null
+                      ? blendedCacCard.blendedRoas.toFixed(2) + "×"
+                      : twData?.blendedRoas
+                        ? twData.blendedRoas.toFixed(2) + "×"
+                        : "—"}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-zinc-400 text-[11px] uppercase tracking-wide">TW Blended CAC</div>
+                  <div className="font-semibold">{twData ? fmt(twData.blendedCac) : "—"}</div>
+                </div>
+              </div>
+              <div className="text-xs text-zinc-400 mt-3 leading-snug">
+                {blendedCacCard
+                  ? `Selected range · Shopify spend ÷ (${blendedCacCard.shopifyNewCustomers.toLocaleString()} Shopify new + ${blendedCacCard.amazonHaloPct}% × ${Math.round(blendedCacCard.amazonNewCustomers).toLocaleString()} Amazon new${
+                      blendedCacCard.amazonNewCustomersSource === "revenue_over_aov_estimate"
+                        ? ` — orders≈rev÷$${Math.round(blendedCacCard.aovUsedForEstimate || blendedCacCard.amazonAov || amazonAov)} × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
+                        : ` — TW orders × ${Math.round((blendedCacCard.amazonNewToBrandShare || amazonNewToBrandShare) * 100)}% NTB`
+                    })`
+                  : "Shopify-attributable spend ÷ Shopify new + Amazon halo"}
+              </div>
+              {blendedCacCard?.explainTooltip && (
+                <div
+                  role="tooltip"
+                  className={`absolute z-20 left-0 right-0 top-full mt-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg ${
+                    blendedCacTipOpen ? "block" : "hidden group-hover:block"
+                  }`}
+                >
+                  {blendedCacCard.explainTooltip}
+                </div>
+              )}
+            </div>
 
-          <div className="card relative group">
+            <div className="card relative group">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className={`metric-big ${paybackStatusCls}`}>
+                    {cacPayback ? fmt(cacPayback.targetCac) : "—"}
+                  </div>
+                  <div className="metric-label mt-1 flex items-center gap-1.5">
+                    Max Meta CAC (target)
+                    <button
+                      type="button"
+                      className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
+                      aria-label="What is CAC payback?"
+                      aria-expanded={cacPaybackTipOpen}
+                      title={cacPayback?.explainTooltip || "CAC payback / max Meta CAC"}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setCacPaybackTipOpen((o) => !o)
+                      }}
+                      onBlur={() => setCacPaybackTipOpen(false)}
+                    >
+                      ?
+                    </button>
+                  </div>
+                </div>
+                <div className="text-right text-xs leading-snug">
+                  <div className="text-zinc-400">Current Blended CAC</div>
+                  <div className={`font-semibold ${paybackStatusCls}`}>
+                    {cacPayback?.currentBlendedCac != null ? fmt(cacPayback.currentBlendedCac) : "—"}
+                  </div>
+                  <div className={`text-[11px] mt-0.5 ${paybackStatusCls}`}>
+                    {cacPayback?.status === "green"
+                      ? "at or under target"
+                      : cacPayback?.status === "amber"
+                        ? "above target, under 90d CM-LTV"
+                        : cacPayback?.status === "red"
+                          ? "above 90-day CM-LTV"
+                          : ""}
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs text-zinc-600 mt-2 leading-snug">
+                The most a NEW customer can cost and still break even in 90 days. Compare to blended CAC.
+              </p>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-zinc-400 uppercase tracking-wide">
+                      <th className="text-left font-medium py-1 pr-2">Horizon</th>
+                      <th className="text-right font-medium py-1 px-1">Break-even</th>
+                      <th className="text-right font-medium py-1 pl-1">Exp. orders</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(cacPayback?.horizons || []).map((h) => (
+                      <tr key={h.day} className="border-t border-zinc-100">
+                        <td className="py-1.5 pr-2 text-zinc-600">
+                          {h.day === 0 ? "Day 0 (1st order)" : `Day ${h.day}`}
+                          {h.day === 90 ? " · target basis" : ""}
+                        </td>
+                        <td className="py-1.5 px-1 text-right font-medium">{fmt(h.breakEvenCac)}</td>
+                        <td className="py-1.5 pl-1 text-right text-zinc-500">{h.expectedOrders.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    {!cacPayback && (
+                      <tr>
+                        <td colSpan={3} className="py-2 text-zinc-400">
+                          Loading payback model…
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="text-xs text-zinc-400 mt-3 leading-snug">
+                {cacPayback
+                  ? `Margin before ads ${cacPayback.marginBeforeAdsPct.toFixed(1)}% · AOV ${fmt(cacPayback.firstOrderValue)} · sub share ${(cacPayback.subscriberShare * 100).toFixed(0)}% · target = D90 ${fmt(cacPayback.cmLtv90)} − fixed/new ${fmt(cacPayback.fixedCostsPerNewCustomer)}`
+                  : "Contribution margin LTV by horizon from Loop rebill + second-order rates"}
+              </div>
+              {cacPayback?.explainTooltip && (
+                <div
+                  role="tooltip"
+                  className={`absolute z-20 left-0 right-0 top-full mt-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg ${
+                    cacPaybackTipOpen ? "block" : "hidden group-hover:block"
+                  }`}
+                >
+                  {cacPayback.explainTooltip}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Natty CAC — total-spend / per-order efficiency (separate from new-customer pair) */}
+        <div className="space-y-2">
+          <div className="text-[11px] uppercase tracking-wide text-zinc-400 font-medium px-0.5">
+            Total-spend check (all orders — not just new customers)
+          </div>
+          <div className="card relative group max-w-3xl">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className={`metric-big ${paybackStatusCls}`}>
-                  {cacPayback ? fmt(cacPayback.targetCac) : "—"}
+                <div className={`metric-big ${nattyStatusCls}`}>
+                  {nattyCacCard ? fmt(nattyCacCard.trailing7d.nattyCac) : "—"}
                 </div>
                 <div className="metric-label mt-1 flex items-center gap-1.5">
-                  Max Meta CAC (target)
+                  Natty CAC
                   <button
                     type="button"
                     className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-300 text-[10px] text-zinc-500 hover:bg-zinc-100"
-                    aria-label="What is CAC payback?"
-                    aria-expanded={cacPaybackTipOpen}
-                    title={cacPayback?.explainTooltip || "CAC payback / max Meta CAC"}
+                    aria-label="What is Natty CAC?"
+                    aria-expanded={nattyCacTipOpen}
+                    title={nattyCacCard?.trailing7d?.explainTooltip || "Natty CAC"}
                     onClick={(e) => {
                       e.stopPropagation()
-                      setCacPaybackTipOpen((o) => !o)
+                      setNattyCacTipOpen((o) => !o)
                     }}
-                    onBlur={() => setCacPaybackTipOpen(false)}
+                    onBlur={() => setNattyCacTipOpen(false)}
                   >
                     ?
                   </button>
                 </div>
               </div>
               <div className="text-right text-xs leading-snug">
-                <div className="text-zinc-400">Current Blended CAC</div>
-                <div className={`font-semibold ${paybackStatusCls}`}>
-                  {cacPayback?.currentBlendedCac != null ? fmt(cacPayback.currentBlendedCac) : "—"}
+                <div className="text-zinc-400">7d ending yesterday (PT)</div>
+                <div className="font-semibold text-zinc-700">
+                  {nattyCacCard
+                    ? `${nattyCacCard.trailing7d.dateStart} → ${nattyCacCard.trailing7d.dateEnd}`
+                    : "—"}
                 </div>
-                <div className={`text-[11px] mt-0.5 ${paybackStatusCls}`}>
-                  {cacPayback?.status === "green"
-                    ? "at or under target"
-                    : cacPayback?.status === "amber"
-                      ? "above target, under 90d CM-LTV"
-                      : cacPayback?.status === "red"
-                        ? "above 90-day CM-LTV"
+                <div className={`text-[11px] mt-0.5 ${nattyStatusCls}`}>
+                  {nattyCacCard?.trailing7d?.status === "green"
+                    ? `≤ $${nattyCacCard.target} target`
+                    : nattyCacCard?.trailing7d?.status === "amber"
+                      ? `between $${nattyCacCard.target}–$${nattyCacCard.ceiling}`
+                      : nattyCacCard?.trailing7d?.status === "red"
+                        ? `above $${nattyCacCard.ceiling} ceiling`
                         : ""}
                 </div>
               </div>
             </div>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-zinc-400 uppercase tracking-wide">
-                    <th className="text-left font-medium py-1 pr-2">Horizon</th>
-                    <th className="text-right font-medium py-1 px-1">Break-even</th>
-                    <th className="text-right font-medium py-1 pl-1">Exp. orders</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(cacPayback?.horizons || []).map((h) => (
-                    <tr key={h.day} className="border-t border-zinc-100">
-                      <td className="py-1.5 pr-2 text-zinc-600">
-                        {h.day === 0 ? "Day 0 (1st order)" : `Day ${h.day}`}
-                        {h.day === 90 ? " · target basis" : ""}
-                      </td>
-                      <td className="py-1.5 px-1 text-right font-medium">{fmt(h.breakEvenCac)}</td>
-                      <td className="py-1.5 pl-1 text-right text-zinc-500">{h.expectedOrders.toFixed(2)}</td>
-                    </tr>
-                  ))}
-                  {!cacPayback && (
-                    <tr>
-                      <td colSpan={3} className="py-2 text-zinc-400">
-                        Loading payback model…
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+            <p className="text-xs text-zinc-600 mt-2 leading-snug">
+              {nattyCacCard?.subtitle ||
+                "Cost per ORDER across all channels (includes repeat and subscription orders). Daily efficiency check; target ≤ $46, ceiling $54."}
+            </p>
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Ad spend</div>
+                <div className="font-semibold">
+                  {nattyCacCard ? fmt(nattyCacCard.trailing7d.totalAdSpend) : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Shopify orders</div>
+                <div className="font-semibold">
+                  {nattyCacCard
+                    ? nattyCacCard.trailing7d.shopifyOrders.toLocaleString()
+                    : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Amazon orders</div>
+                <div className="font-semibold">
+                  {nattyCacCard
+                    ? Math.round(nattyCacCard.trailing7d.amazonOrders).toLocaleString()
+                    : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-zinc-400 text-[11px] uppercase tracking-wide">Selected range</div>
+                <div className="font-semibold">
+                  {nattyCacCard?.selectedRange
+                    ? fmt(nattyCacCard.selectedRange.nattyCac)
+                    : "—"}
+                </div>
+              </div>
             </div>
             <div className="text-xs text-zinc-400 mt-3 leading-snug">
-              {cacPayback
-                ? `Margin before ads ${cacPayback.marginBeforeAdsPct.toFixed(1)}% · AOV ${fmt(cacPayback.firstOrderValue)} · sub share ${(cacPayback.subscriberShare * 100).toFixed(0)}% · target = D90 ${fmt(cacPayback.cmLtv90)} − fixed/new ${fmt(cacPayback.fixedCostsPerNewCustomer)}`
-                : "Contribution margin LTV by horizon from Loop rebill + second-order rates"}
+              {nattyCacCard
+                ? `All ad spend ÷ (${nattyCacCard.trailing7d.shopifyOrders.toLocaleString()} Shopify + ${Math.round(nattyCacCard.trailing7d.amazonOrders).toLocaleString()} Amazon orders)${
+                    nattyCacCard.trailing7d.amazonOrdersSource === "revenue_over_aov_estimate"
+                      ? ` · Amazon orders≈rev÷$${Math.round(nattyCacCard.trailing7d.aovUsedForEstimate || 66)}`
+                      : ""
+                  } · ${nattyCacCard.trailing7d.daysPresent}/${nattyCacCard.trailing7d.daysInWindow} days in store`
+                : "Loading Natty CAC…"}
             </div>
-            {cacPayback?.explainTooltip && (
+            {!!nattyCacCard?.trailing7d?.missingNotes?.length && (
+              <div className="mt-2 text-[11px] text-amber-700/90 leading-snug space-y-0.5">
+                {nattyCacCard.trailing7d.missingNotes.map((n, i) => (
+                  <div key={i}>{n}</div>
+                ))}
+              </div>
+            )}
+            {nattyCacCard?.trailing7d?.explainTooltip && (
               <div
                 role="tooltip"
                 className={`absolute z-20 left-0 right-0 top-full mt-2 rounded-lg border border-zinc-200 bg-white p-3 text-xs text-zinc-600 leading-relaxed shadow-lg ${
-                  cacPaybackTipOpen ? "block" : "hidden group-hover:block"
+                  nattyCacTipOpen ? "block" : "hidden group-hover:block"
                 }`}
               >
-                {cacPayback.explainTooltip}
+                {nattyCacCard.trailing7d.explainTooltip}
               </div>
             )}
           </div>
