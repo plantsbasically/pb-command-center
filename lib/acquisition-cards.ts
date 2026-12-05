@@ -1,5 +1,5 @@
 /**
- * Assemble Blended CAC + CAC payback + Natty CAC payloads for the dashboard API.
+ * Assemble Blended CAC + CAC payback + Natty CAC + Meta Spend Signal payloads.
  * Additive only — does not mutate contribution-margin fields.
  */
 
@@ -15,6 +15,10 @@ import {
   nattyTrailing7dWindow,
   type NattyCacCardResult,
 } from "./natty-cac"
+import {
+  buildMetaSpendSignalCard,
+  type MetaSpendSignalCardResult,
+} from "./meta-spend-signal"
 import type { MetricsResult } from "./calculations"
 import type { ChannelSpend } from "./triplewhale"
 
@@ -29,6 +33,9 @@ export async function buildAcquisitionCards(opts: {
   amazonHaloPct?: number
   amazonAov?: number
   amazonNewToBrandShare?: number
+  nattyCacTarget?: number
+  nattyCacCeiling?: number
+  metaNcacCutLine?: number
   /** Selected dashboard range bounds (for Natty selected-range comparison). */
   dateStart?: string
   dateEnd?: string
@@ -40,6 +47,7 @@ export async function buildAcquisitionCards(opts: {
   trailing7d?: {
     totalAdSpend: number
     shopifyOrders: number
+    shopifyNewCustomers?: number
     amazonOrders: number
     amazonRevenue: number
     channelSpend?: Partial<ChannelSpend> | null
@@ -51,22 +59,39 @@ export async function buildAcquisitionCards(opts: {
   blendedCac: BlendedCacResult
   cacPayback: CacPaybackResult
   nattyCac: NattyCacCardResult
+  metaSpendSignal: MetaSpendSignalCardResult
   amazonHaloPct: number
 }> {
   let haloPct = opts.amazonHaloPct
   let amazonAov = opts.amazonAov
   let amazonNewToBrandShare = opts.amazonNewToBrandShare
-  if (haloPct == null || amazonAov == null || amazonNewToBrandShare == null) {
+  let nattyCacTarget = opts.nattyCacTarget
+  let nattyCacCeiling = opts.nattyCacCeiling
+  let metaNcacCutLine = opts.metaNcacCutLine
+  if (
+    haloPct == null ||
+    amazonAov == null ||
+    amazonNewToBrandShare == null ||
+    nattyCacTarget == null ||
+    nattyCacCeiling == null ||
+    metaNcacCutLine == null
+  ) {
     try {
       const { getAppSettings } = await import("./db")
       const settings = await getAppSettings()
       if (haloPct == null) haloPct = settings.amazonHaloPct
       if (amazonAov == null) amazonAov = settings.amazonAov
       if (amazonNewToBrandShare == null) amazonNewToBrandShare = settings.amazonNewToBrandShare
+      if (nattyCacTarget == null) nattyCacTarget = settings.nattyCacTarget
+      if (nattyCacCeiling == null) nattyCacCeiling = settings.nattyCacCeiling
+      if (metaNcacCutLine == null) metaNcacCutLine = settings.metaNcacCutLine
     } catch {
       if (haloPct == null) haloPct = 15
       if (amazonAov == null) amazonAov = 66
       if (amazonNewToBrandShare == null) amazonNewToBrandShare = 0.53
+      if (nattyCacTarget == null) nattyCacTarget = 46
+      if (nattyCacCeiling == null) nattyCacCeiling = 54
+      if (metaNcacCutLine == null) metaNcacCutLine = 100
     }
   }
 
@@ -101,6 +126,7 @@ export async function buildAcquisitionCards(opts: {
   const trailingInputs = opts.trailing7d ?? {
     totalAdSpend: opts.metrics.adSpend,
     shopifyOrders: opts.metrics.ordersCount,
+    shopifyNewCustomers: opts.metrics.newCustomers,
     amazonOrders: opts.amazonOrders ?? 0,
     amazonRevenue: opts.metrics.amazonRevenue,
     channelSpend: opts.channelSpend,
@@ -127,12 +153,40 @@ export async function buildAcquisitionCards(opts: {
   const nattyCac = buildNattyCacCard({
     trailing7d: { ...trailingInputs, amazonAov },
     selectedRange,
+    target: nattyCacTarget,
+    ceiling: nattyCacCeiling,
+  })
+
+  const metaAdSpend =
+    Number(trailingInputs.channelSpend?.facebook) || 0
+  const shopifyNewCustomers =
+    trailingInputs.shopifyNewCustomers != null
+      ? Number(trailingInputs.shopifyNewCustomers) || 0
+      : opts.metrics.newCustomers
+
+  const metaSpendSignal = buildMetaSpendSignalCard({
+    metaAdSpend,
+    shopifyNewCustomers,
+    amazonOrders: trailingInputs.amazonOrders,
+    amazonRevenue: trailingInputs.amazonRevenue,
+    amazonAov,
+    amazonHaloPct: haloPct,
+    amazonNewToBrandShare,
+    maxMetaCacTarget: cacPayback.targetCac,
+    nattyCac: nattyCac.trailing7d.nattyCac,
+    nattyTarget: nattyCacTarget,
+    nattyCeiling: nattyCacCeiling,
+    ncacCutLine: metaNcacCutLine,
+    dateStart: trailingInputs.dateStart,
+    dateEnd: trailingInputs.dateEnd,
+    daysPresent: trailingInputs.daysPresent,
   })
 
   return {
     blendedCac,
     cacPayback,
     nattyCac,
+    metaSpendSignal,
     amazonHaloPct: blendedCac.amazonHaloPct,
   }
 }

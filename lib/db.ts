@@ -477,19 +477,30 @@ export interface AppSettings {
   amazonAov: number
   /** Fraction 0–1 of Amazon orders that are new-to-brand (Brand Analytics CLA). */
   amazonNewToBrandShare: number
+  /** Natty CAC green target (default $46). */
+  nattyCacTarget: number
+  /** Natty CAC hard ceiling / CUT band (default $54). */
+  nattyCacCeiling: number
+  /** Meta nCAC CUT line (default $100). */
+  metaNcacCutLine: number
 }
 
 /**
- * Keep defaults in sync with lib/blended-cac (avoid static import for strip-types tests).
+ * Keep defaults in sync with lib/blended-cac / lib/meta-spend-signal
+ * (avoid static import for strip-types tests).
  * DEFAULT_AMAZON_HALO_PCT=15, DEFAULT_AMAZON_AOV=66, DEFAULT_AMAZON_NEW_TO_BRAND_SHARE=0.53
+ * Natty target/ceiling $46/$54, Meta nCAC cut $100.
  *
- * get/save never overwrite an existing saved amazonHaloPct with the default —
- * only missing/invalid values fall back to 15.
+ * get/save never overwrite an existing saved amazonHaloPct (or other fields) with
+ * the default — only missing/invalid values fall back.
  */
 const DEFAULT_APP_SETTINGS: AppSettings = {
   amazonHaloPct: 15,
   amazonAov: 66,
   amazonNewToBrandShare: 0.53,
+  nattyCacTarget: 46,
+  nattyCacCeiling: 54,
+  metaNcacCutLine: 100,
 }
 
 function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -497,6 +508,9 @@ function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): App
   const aov = Number(raw?.amazonAov)
   const ntb = Number(raw?.amazonNewToBrandShare)
   const ntbFraction = Number.isFinite(ntb) ? (ntb > 1 ? ntb / 100 : ntb) : NaN
+  const nattyTarget = Number(raw?.nattyCacTarget)
+  const nattyCeiling = Number(raw?.nattyCacCeiling)
+  const ncacCut = Number(raw?.metaNcacCutLine)
   return {
     amazonHaloPct: Number.isFinite(pct)
       ? Math.min(100, Math.max(0, pct))
@@ -506,6 +520,18 @@ function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): App
     amazonNewToBrandShare: Number.isFinite(ntbFraction)
       ? Math.min(1, Math.max(0, ntbFraction))
       : DEFAULT_APP_SETTINGS.amazonNewToBrandShare,
+    nattyCacTarget:
+      Number.isFinite(nattyTarget) && nattyTarget > 0
+        ? nattyTarget
+        : DEFAULT_APP_SETTINGS.nattyCacTarget,
+    nattyCacCeiling:
+      Number.isFinite(nattyCeiling) && nattyCeiling > 0
+        ? nattyCeiling
+        : DEFAULT_APP_SETTINGS.nattyCacCeiling,
+    metaNcacCutLine:
+      Number.isFinite(ncacCut) && ncacCut > 0
+        ? ncacCut
+        : DEFAULT_APP_SETTINGS.metaNcacCutLine,
   }
 }
 
@@ -519,6 +545,9 @@ function definedSettingsPatch(
   if (data.amazonNewToBrandShare != null) {
     patch.amazonNewToBrandShare = data.amazonNewToBrandShare
   }
+  if (data.nattyCacTarget != null) patch.nattyCacTarget = data.nattyCacTarget
+  if (data.nattyCacCeiling != null) patch.nattyCacCeiling = data.nattyCacCeiling
+  if (data.metaNcacCutLine != null) patch.metaNcacCutLine = data.metaNcacCutLine
   return patch
 }
 

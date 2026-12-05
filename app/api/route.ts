@@ -65,6 +65,9 @@ export async function GET(req: NextRequest) {
         amazonHaloPct: appSettings.amazonHaloPct,
         amazonAov: appSettings.amazonAov,
         amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
+        nattyCacTarget: appSettings.nattyCacTarget,
+        nattyCacCeiling: appSettings.nattyCacCeiling,
+        metaNcacCutLine: appSettings.metaNcacCutLine,
         dateStart,
         dateEnd,
         trailing7d,
@@ -112,6 +115,7 @@ export async function GET(req: NextRequest) {
         blendedCacCard: acquisition.blendedCac,
         cacPayback: acquisition.cacPayback,
         nattyCacCard: acquisition.nattyCac,
+        metaSpendSignalCard: acquisition.metaSpendSignal,
         appSettings,
       })
     } else {
@@ -168,6 +172,9 @@ export async function GET(req: NextRequest) {
         amazonHaloPct: appSettings.amazonHaloPct,
         amazonAov: appSettings.amazonAov,
         amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
+        nattyCacTarget: appSettings.nattyCacTarget,
+        nattyCacCeiling: appSettings.nattyCacCeiling,
+        metaNcacCutLine: appSettings.metaNcacCutLine,
         dateStart,
         dateEnd,
         daysPresent: summed.daysUsed?.length,
@@ -244,8 +251,14 @@ export async function GET(req: NextRequest) {
             nattyCac: {
               formula: "All TW blended ad spend ÷ (Shopify orders + Amazon orders)",
               window: "Trailing 7 Pacific days ending yesterday (primary); selected range optional",
-              targets: "≤ $46 green; $46–$54 amber; > $54 red",
+              targets: "≤ Natty target (default $46) green; target–ceiling amber; > ceiling (default $54) red",
               note: "Matches Kyle's TW custom Natty CAC. Not new-customer CAC.",
+            },
+            metaSpendSignal: {
+              formula:
+                "Meta nCAC = Meta spend ÷ (Shopify new + halo% × NTB% × Amazon orders); SCALE / HOLD / CUT vs Max Meta CAC + Natty bands",
+              window: "Trailing 7 Pacific days ending yesterday",
+              note: "Display-only. Does not change CM / profit / existing CAC math.",
             },
           },
           _shopifyDebug: null,
@@ -300,6 +313,7 @@ export async function GET(req: NextRequest) {
         blendedCacCard: acquisition.blendedCac,
         cacPayback: acquisition.cacPayback,
         nattyCacCard: acquisition.nattyCac,
+        metaSpendSignalCard: acquisition.metaSpendSignal,
         appSettings,
       })
     }
@@ -379,10 +393,14 @@ function assembleResponse(opts: {
   blendedCacCard?: any
   cacPayback?: any
   nattyCacCard?: any
+  metaSpendSignalCard?: any
   appSettings?: {
     amazonHaloPct: number
     amazonAov: number
     amazonNewToBrandShare: number
+    nattyCacTarget: number
+    nattyCacCeiling: number
+    metaNcacCutLine: number
   }
 }) {
   const {
@@ -401,6 +419,7 @@ function assembleResponse(opts: {
     blendedCacCard,
     cacPayback,
     nattyCacCard,
+    metaSpendSignalCard,
     appSettings,
   } = opts
 
@@ -438,10 +457,14 @@ function assembleResponse(opts: {
     blendedCacCard: blendedCacCard || null,
     cacPayback: cacPayback || null,
     nattyCacCard: nattyCacCard || null,
+    metaSpendSignalCard: metaSpendSignalCard || null,
     appSettings: appSettings || {
       amazonHaloPct: 15,
       amazonAov: 66,
       amazonNewToBrandShare: 0.53,
+      nattyCacTarget: 46,
+      nattyCacCeiling: 54,
+      metaNcacCutLine: 100,
     },
     // Primary hero payload (range). Kept under dailyContribution for UI compat.
     dailyContribution: contributionMargin,
@@ -475,7 +498,14 @@ async function loadAppSettings() {
     const { getAppSettings } = await import("@/lib/db")
     return await getAppSettings()
   } catch {
-    return { amazonHaloPct: 15, amazonAov: 66, amazonNewToBrandShare: 0.53 }
+    return {
+      amazonHaloPct: 15,
+      amazonAov: 66,
+      amazonNewToBrandShare: 0.53,
+      nattyCacTarget: 46,
+      nattyCacCeiling: 54,
+      metaNcacCutLine: 100,
+    }
   }
 }
 
@@ -485,6 +515,7 @@ async function loadTrailing7dForNatty(opts: {
 }): Promise<{
   totalAdSpend: number
   shopifyOrders: number
+  shopifyNewCustomers: number
   amazonOrders: number
   amazonRevenue: number
   channelSpend: any
@@ -500,6 +531,7 @@ async function loadTrailing7dForNatty(opts: {
       return {
         totalAdSpend: built.metrics.adSpend,
         shopifyOrders: built.metrics.ordersCount,
+        shopifyNewCustomers: built.metrics.newCustomers,
         amazonOrders: built.twData?.amazonOrders || 0,
         amazonRevenue: built.metrics.amazonRevenue,
         channelSpend: built.twData?.channelSpend || {},
@@ -514,6 +546,7 @@ async function loadTrailing7dForNatty(opts: {
     return {
       totalAdSpend: summed.metrics.adSpend,
       shopifyOrders: summed.metrics.ordersCount,
+      shopifyNewCustomers: summed.metrics.newCustomers,
       amazonOrders: summed.twData.amazonOrders || 0,
       amazonRevenue: summed.metrics.amazonRevenue,
       channelSpend: summed.twData.channelSpend,
@@ -537,12 +570,16 @@ async function buildAcquisitionForResponse(opts: {
   amazonHaloPct: number
   amazonAov: number
   amazonNewToBrandShare: number
+  nattyCacTarget: number
+  nattyCacCeiling: number
+  metaNcacCutLine: number
   dateStart?: string
   dateEnd?: string
   daysPresent?: number
   trailing7d?: {
     totalAdSpend: number
     shopifyOrders: number
+    shopifyNewCustomers?: number
     amazonOrders: number
     amazonRevenue: number
     channelSpend?: any
@@ -563,6 +600,9 @@ async function buildAcquisitionForResponse(opts: {
     amazonHaloPct: opts.amazonHaloPct,
     amazonAov: opts.amazonAov,
     amazonNewToBrandShare: opts.amazonNewToBrandShare,
+    nattyCacTarget: opts.nattyCacTarget,
+    nattyCacCeiling: opts.nattyCacCeiling,
+    metaNcacCutLine: opts.metaNcacCutLine,
     dateStart: opts.dateStart,
     dateEnd: opts.dateEnd,
     daysPresent: opts.daysPresent,
