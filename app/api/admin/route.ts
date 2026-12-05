@@ -103,6 +103,8 @@ export async function PUT(req: NextRequest) {
     if (action === "updateAppSettings") {
       const saved = await saveAppSettings({
         amazonHaloPct: data.amazonHaloPct,
+        amazonAov: data.amazonAov,
+        amazonNewToBrandShare: data.amazonNewToBrandShare,
       })
       return NextResponse.json({ ok: true, data: saved })
     }

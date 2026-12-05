@@ -61,6 +61,8 @@ export async function GET(req: NextRequest) {
         loopMetrics,
         extras,
         amazonHaloPct: appSettings.amazonHaloPct,
+        amazonAov: appSettings.amazonAov,
+        amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
       })
       responseData = assembleResponse({
         dateStart,
@@ -137,7 +139,7 @@ export async function GET(req: NextRequest) {
       const twData = {
         ...summed.twData,
         amazonRevenue: summed.metrics.amazonRevenue,
-        amazonOrders: 0,
+        amazonOrders: summed.twData.amazonOrders || 0,
         tiktokRevenue: summed.metrics.tiktokRevenue,
         tiktokOrderRevenue: 0,
         tiktokOrders: 0,
@@ -154,6 +156,8 @@ export async function GET(req: NextRequest) {
         loopMetrics,
         extras,
         amazonHaloPct: appSettings.amazonHaloPct,
+        amazonAov: appSettings.amazonAov,
+        amazonNewToBrandShare: appSettings.amazonNewToBrandShare,
       })
 
       responseData = assembleResponse({
@@ -213,7 +217,10 @@ export async function GET(req: NextRequest) {
             },
             blendedCac: {
               formula: "Shopify-attributable ad spend ÷ (Shopify new + Amazon halo % × Amazon new)",
-              amazonNew: "TW amazonOrders when present; else Amazon revenue ÷ Shopify AOV",
+              amazonOrders:
+                "TW amazonOrders from daily_metrics when present; else Amazon revenue ÷ Amazon AOV (default $66)",
+              amazonNew:
+                "Amazon orders × amazonNewToBrandShare (default 53% from Amazon Brand Analytics Customer Loyalty Analytics)",
               halo: "Admin setting amazonHaloPct (default 20%)",
             },
             cacPayback: {
@@ -350,7 +357,11 @@ function assembleResponse(opts: {
   rebillRetention?: any
   blendedCacCard?: any
   cacPayback?: any
-  appSettings?: { amazonHaloPct: number }
+  appSettings?: {
+    amazonHaloPct: number
+    amazonAov: number
+    amazonNewToBrandShare: number
+  }
 }) {
   const {
     dateStart,
@@ -403,7 +414,11 @@ function assembleResponse(opts: {
     rebillRetention: rebillRetention || null,
     blendedCacCard: blendedCacCard || null,
     cacPayback: cacPayback || null,
-    appSettings: appSettings || { amazonHaloPct: 20 },
+    appSettings: appSettings || {
+      amazonHaloPct: 20,
+      amazonAov: 66,
+      amazonNewToBrandShare: 0.53,
+    },
     // Primary hero payload (range). Kept under dailyContribution for UI compat.
     dailyContribution: contributionMargin,
     contributionMargin,
@@ -436,7 +451,7 @@ async function loadAppSettings() {
     const { getAppSettings } = await import("@/lib/db")
     return await getAppSettings()
   } catch {
-    return { amazonHaloPct: 20 }
+    return { amazonHaloPct: 20, amazonAov: 66, amazonNewToBrandShare: 0.53 }
   }
 }
 
@@ -448,6 +463,8 @@ async function buildAcquisitionForResponse(opts: {
   loopMetrics: any
   extras: { secondOrder: any; rebillRetention: any }
   amazonHaloPct: number
+  amazonAov: number
+  amazonNewToBrandShare: number
 }) {
   const { buildAcquisitionCards } = await import("@/lib/acquisition-cards")
   return buildAcquisitionCards({
@@ -459,5 +476,7 @@ async function buildAcquisitionForResponse(opts: {
     rebillCells: opts.extras.rebillRetention?.cells ?? null,
     oneTimeCumulative: opts.extras.secondOrder?.oneTime?.cumulative ?? null,
     amazonHaloPct: opts.amazonHaloPct,
+    amazonAov: opts.amazonAov,
+    amazonNewToBrandShare: opts.amazonNewToBrandShare,
   })
 }

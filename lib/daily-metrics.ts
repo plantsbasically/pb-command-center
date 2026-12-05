@@ -68,6 +68,8 @@ export interface DailyMetricsRow {
   discountOther: number
   ltv: number
   attributedRevenue: number
+  /** TW amazonOrders for the Pacific day (0 when unknown / pre-column rows). */
+  amazonOrders: number
   status: DailyMetricsStatus
   source: string | null
   updatedAt?: string | Date
@@ -82,6 +84,7 @@ export interface SummedDailyMetrics {
     blendedCac: number
     blendedRoas: number
     amazonFees: number
+    amazonOrders: number
     ltv: number
   }
   subscriptionRevenue: number
@@ -182,6 +185,7 @@ export function builtMetricsToDailyRow(
     discountOther: ds.byCategory.other,
     ltv: m.ltv,
     attributedRevenue: built.twData.attributedRevenue,
+    amazonOrders: built.twData.amazonOrders || 0,
     status,
     source: "live_compute",
   }
@@ -245,6 +249,7 @@ export function sumDailyMetricsRows(
     discountOther: 0,
     ltv: 0,
     attributedRevenue: 0,
+    amazonOrders: 0,
     status: "complete",
     source: null,
   }
@@ -295,6 +300,7 @@ export function sumDailyMetricsRows(
     acc.discountFreeGifts += r.discountFreeGifts
     acc.discountOther += r.discountOther
     acc.attributedRevenue += r.attributedRevenue
+    acc.amazonOrders += r.amazonOrders
     // LTV is all-time — keep the latest non-zero
     if (r.ltv > 0) acc.ltv = r.ltv
     return acc
@@ -385,6 +391,7 @@ export function sumDailyMetricsRows(
       blendedCac,
       blendedRoas,
       amazonFees: tot.amazonFeeInvoiceTotal,
+      amazonOrders: tot.amazonOrders,
       ltv: tot.ltv,
     },
     subscriptionRevenue: tot.subscriptionRevenue,
@@ -481,6 +488,7 @@ function mapRow(r: Record<string, unknown>): DailyMetricsRow {
     discountOther: Number(r.discount_other) || 0,
     ltv: Number(r.ltv) || 0,
     attributedRevenue: Number(r.attributed_revenue) || 0,
+    amazonOrders: Number(r.amazon_orders) || 0,
     status: (r.status as DailyMetricsStatus) || "complete",
     source: (r.source as string) || null,
     updatedAt: r.updated_at as string | Date | undefined,
@@ -512,7 +520,7 @@ export async function getDailyMetricsRange(
       subscription_revenue, subscription_order_count,
       discount_total, discount_promotional, discount_subscription,
       discount_free_gifts, discount_other,
-      ltv, attributed_revenue, status, source, updated_at
+      ltv, attributed_revenue, amazon_orders, status, source, updated_at
     FROM daily_metrics
     WHERE date >= ${start}::date AND date <= ${end}::date
     ORDER BY date ASC
@@ -541,7 +549,7 @@ export async function upsertDailyMetricsRow(row: DailyMetricsRow): Promise<void>
       subscription_revenue, subscription_order_count,
       discount_total, discount_promotional, discount_subscription,
       discount_free_gifts, discount_other,
-      ltv, attributed_revenue, status, source, updated_at
+      ltv, attributed_revenue, amazon_orders, status, source, updated_at
     ) VALUES (
       ${row.date}::date,
       ${row.revenue}, ${row.shopifyRevenue}, ${row.amazonRevenue}, ${row.tiktokRevenue},
@@ -560,7 +568,7 @@ export async function upsertDailyMetricsRow(row: DailyMetricsRow): Promise<void>
       ${row.subscriptionRevenue}, ${row.subscriptionOrderCount},
       ${row.discountTotal}, ${row.discountPromotional}, ${row.discountSubscription},
       ${row.discountFreeGifts}, ${row.discountOther},
-      ${row.ltv}, ${row.attributedRevenue}, ${row.status}, ${row.source}, NOW()
+      ${row.ltv}, ${row.attributedRevenue}, ${row.amazonOrders}, ${row.status}, ${row.source}, NOW()
     )
     ON CONFLICT (date) DO UPDATE SET
       revenue = EXCLUDED.revenue,
@@ -610,6 +618,7 @@ export async function upsertDailyMetricsRow(row: DailyMetricsRow): Promise<void>
       discount_other = EXCLUDED.discount_other,
       ltv = EXCLUDED.ltv,
       attributed_revenue = EXCLUDED.attributed_revenue,
+      amazon_orders = EXCLUDED.amazon_orders,
       status = EXCLUDED.status,
       source = EXCLUDED.source,
       updated_at = NOW()

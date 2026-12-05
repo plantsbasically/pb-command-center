@@ -58,6 +58,7 @@ function row(partial: Partial<DailyMetricsRow> & { date: string }): DailyMetrics
     discountOther: 0,
     ltv: 90,
     attributedRevenue: 0,
+    amazonOrders: 0,
     status: "complete",
     source: "test",
     ...partial,

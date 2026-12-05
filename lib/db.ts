@@ -182,11 +182,17 @@ async function runSchemaMigration() {
         discount_other                NUMERIC(14,4) NOT NULL DEFAULT 0,
         ltv                           NUMERIC(14,4) NOT NULL DEFAULT 0,
         attributed_revenue            NUMERIC(14,4) NOT NULL DEFAULT 0,
+        amazon_orders                 NUMERIC(14,4) NOT NULL DEFAULT 0,
         status                        TEXT NOT NULL DEFAULT 'complete'
                                       CHECK (status IN ('complete', 'in_progress')),
         source                        TEXT,
         updated_at                    TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `
+    // Idempotent: older daily_metrics tables predate amazon_orders (TW amazonOrders).
+    await tx`
+      ALTER TABLE daily_metrics
+      ADD COLUMN IF NOT EXISTS amazon_orders NUMERIC(14,4) NOT NULL DEFAULT 0
     `
     // Single-row Loop Admin API snapshot — page load must not scan subscriptions.
     await tx`
@@ -467,19 +473,36 @@ export async function saveGiftMappings(
 export interface AppSettings {
   /** Share of Amazon new customers credited to Meta (0–100). */
   amazonHaloPct: number
+  /** Amazon AOV used when TW amazonOrders is missing (revenue ÷ AOV). */
+  amazonAov: number
+  /** Fraction 0–1 of Amazon orders that are new-to-brand (Brand Analytics CLA). */
+  amazonNewToBrandShare: number
 }
 
-/** Keep in sync with lib/blended-cac DEFAULT_AMAZON_HALO_PCT (avoid static import for strip-types). */
+/**
+ * Keep defaults in sync with lib/blended-cac (avoid static import for strip-types tests).
+ * DEFAULT_AMAZON_HALO_PCT=20, DEFAULT_AMAZON_AOV=66, DEFAULT_AMAZON_NEW_TO_BRAND_SHARE=0.53
+ */
 const DEFAULT_APP_SETTINGS: AppSettings = {
   amazonHaloPct: 20,
+  amazonAov: 66,
+  amazonNewToBrandShare: 0.53,
 }
 
 function normalizeAppSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
   const pct = Number(raw?.amazonHaloPct)
+  const aov = Number(raw?.amazonAov)
+  const ntb = Number(raw?.amazonNewToBrandShare)
+  const ntbFraction = Number.isFinite(ntb) ? (ntb > 1 ? ntb / 100 : ntb) : NaN
   return {
     amazonHaloPct: Number.isFinite(pct)
       ? Math.min(100, Math.max(0, pct))
       : DEFAULT_APP_SETTINGS.amazonHaloPct,
+    amazonAov:
+      Number.isFinite(aov) && aov > 0 ? aov : DEFAULT_APP_SETTINGS.amazonAov,
+    amazonNewToBrandShare: Number.isFinite(ntbFraction)
+      ? Math.min(1, Math.max(0, ntbFraction))
+      : DEFAULT_APP_SETTINGS.amazonNewToBrandShare,
   }
 }
 
